@@ -245,6 +245,21 @@ function requirePerm(permKey) {
   };
 }
 
+function requireAdmin(req, res, next) {
+  if (!req.staffUser) {
+    return res.status(403).json({ error: 'Perfil de funcionário não encontrado.' });
+  }
+  if (!req.staffUser.ativo) {
+    return res.status(403).json({ error: 'Usuário inativo. Contate o administrador.' });
+  }
+  if (req.staffUser.cargo !== 'ADMIN') {
+    return res.status(403).json({
+      error: 'Ação restrita: apenas o administrador pode excluir registros.',
+    });
+  }
+  next();
+}
+
 async function requirePrintAgent(req, res, next) {
   try {
     const token = String(req.headers['x-print-agent-token'] || '').trim();
@@ -3371,6 +3386,61 @@ app.post('/api/filas-impressao/:id/confirmar-navegador', requireAuth, async (req
   }
 });
 
+// Exclusão de impressão da fila (somente ADMIN)
+app.delete('/api/filas-impressao/:id', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const jobRef = db.collection('filas_impressao').doc(req.params.id);
+    const snap = await jobRef.get();
+    if (!snap.exists) return res.status(404).json({ error: 'Trabalho de impressão não encontrado.' });
+    const job = snap.data();
+    await jobRef.delete();
+    await writeAudit(
+      req.staffUser,
+      'EXCLUIR_JOB_IMPRESSAO',
+      'filas_impressao',
+      jobRef.id,
+      `Excluiu impressão da fila (Setor ${job.setorNome || '-'}, Status ${job.status || '-'}, Pedido #${job.pedidoNumero || '-'})`
+    );
+    return res.json({ ok: true, id: jobRef.id });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// Limpeza em lote da fila de impressão com filtros opcionais (somente ADMIN)
+app.post('/api/filas-impressao/limpar', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const { status = 'todos', setorId = 'todos' } = req.body || {};
+    const snap = await db.collection('filas_impressao').get();
+    const toDelete = snap.docs.filter((d) => {
+      const data = d.data();
+      if (status && status !== 'todos' && data.status !== status) return false;
+      if (setorId && setorId !== 'todos' && data.setorId !== setorId) return false;
+      return true;
+    });
+
+    const CHUNK = 400;
+    for (let i = 0; i < toDelete.length; i += CHUNK) {
+      const batch = db.batch();
+      for (const docSnap of toDelete.slice(i, i + CHUNK)) {
+        batch.delete(docSnap.ref);
+      }
+      await batch.commit();
+    }
+
+    await writeAudit(
+      req.staffUser,
+      'LIMPAR_FILA_IMPRESSAO',
+      'filas_impressao',
+      DEFAULT_ESTAB_ID,
+      `Removeu ${toDelete.length} impressão(ões) da fila (filtro status: ${status}, setor: ${setorId})`
+    );
+    return res.json({ ok: true, deleted: toDelete.length });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
 // ---- Endpoints do Agente Local de Impressão (print-agent/agent.js) ----
 app.post('/api/print-agent/heartbeat', requirePrintAgent, async (req, res) => {
   try {
@@ -4229,6 +4299,26 @@ app.post('/api/fornecedores', requireAuth, requirePerm('estoque_gerenciar'), asy
     const payload = { nome: String(nome).trim(), cnpj, telefone, email, estabelecimentoId: DEFAULT_ESTAB_ID };
     await ref.set(payload);
     return res.status(201).json({ id: ref.id, ...payload });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/fornecedores/:id', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const ref = db.collection('fornecedores').doc(req.params.id);
+    const snap = await ref.get();
+    if (!snap.exists) return res.status(404).json({ error: 'Fornecedor não encontrado.' });
+    const forn = snap.data();
+    await ref.delete();
+    await writeAudit(
+      req.staffUser,
+      'EXCLUIR_FORNECEDOR',
+      'fornecedores',
+      ref.id,
+      `Excluiu fornecedor ${forn.nome || ref.id}`
+    );
+    return res.json({ ok: true, id: ref.id });
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }

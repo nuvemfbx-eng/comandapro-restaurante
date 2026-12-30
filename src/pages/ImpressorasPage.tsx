@@ -19,6 +19,7 @@ import {
   Monitor,
   ChevronDown,
   ChevronUp,
+  Trash2,
 } from 'lucide-react';
 import { useRestaurant } from '../context/RestaurantContext';
 import { apiRequest } from '../lib/api';
@@ -75,7 +76,8 @@ const MODEL_PRESETS = [
 ];
 
 export function ImpressorasPage() {
-  const { impressoras, filasImpressao, setores, can, notify } = useRestaurant();
+  const { impressoras, filasImpressao, setores, staffUser, can, notify } = useRestaurant();
+  const isAdmin = staffUser?.cargo === 'ADMIN';
 
   const [statusFilter, setStatusFilter] = useState<string>('todos');
   const [setorFilter, setSetorFilter] = useState<string>('todos');
@@ -343,6 +345,47 @@ export function ImpressorasPage() {
       notify('info', 'Reimpressão autorizada', `Job ${job.id.slice(0, 6)} recolocado na fila (sem alterar estoque).`);
     } catch (err) {
       notify('error', 'Sem autorização', err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteJob = async (job: FilaImpressao) => {
+    if (!isAdmin || busy) return;
+    const desc = job.pedidoNumero ? `Pedido #${job.pedidoNumero} (${job.setorNome})` : `${job.tipoJob} (${job.setorNome})`;
+    if (!window.confirm(`Excluir esta impressão da fila?\n\n${desc}`)) return;
+    setBusy(true);
+    try {
+      await apiRequest(`/api/filas-impressao/${job.id}`, { method: 'DELETE' });
+      if (previewJob?.id === job.id) setPreviewJob(null);
+      notify('success', 'Impressão excluída', 'O registro foi removido da fila de impressão.');
+    } catch (err) {
+      notify('error', 'Erro ao excluir', err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleClearQueue = async () => {
+    if (!isAdmin || busy || filteredQueue.length === 0) return;
+    const filterLabel = statusFilter === 'todos' ? 'todas as impressões filtradas' : `todas com status "${statusFilter}"`;
+    if (
+      !window.confirm(
+        `Tem certeza que deseja excluir ${filteredQueue.length} item(ns) da fila (${filterLabel})? Esta ação não pode ser desfeita.`
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const resp = await apiRequest<{ ok: boolean; deleted: number }>('/api/filas-impressao/limpar', {
+        method: 'POST',
+        body: { status: statusFilter, setorId: setorFilter },
+      });
+      setPreviewJob(null);
+      notify('success', 'Fila limpa', `${resp.deleted} impressão(ões) removida(s) da fila.`);
+    } catch (err) {
+      notify('error', 'Erro ao limpar fila', err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -889,6 +932,18 @@ export function ImpressorasPage() {
               <option value="falha">Falha</option>
               <option value="reenvio_solicitado">Reenvio solicitado</option>
             </select>
+            {isAdmin && filteredQueue.length > 0 && (
+              <button
+                type="button"
+                onClick={handleClearQueue}
+                disabled={busy}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300 dark:hover:bg-red-950/70"
+                title="Excluir todas as impressões atualmente filtradas da fila (somente administrador)"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Limpar fila
+              </button>
+            )}
           </div>
         </div>
 
@@ -985,6 +1040,17 @@ export function ImpressorasPage() {
                               title="Reimprimir (autorizado)"
                             >
                               <RefreshCw className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteJob(job)}
+                              disabled={busy}
+                              className="rounded-lg border border-red-200 bg-red-50 px-2 py-1 font-semibold text-red-600 hover:bg-red-100 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-400"
+                              title="Excluir impressão da fila (somente administrador)"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
                             </button>
                           )}
                         </div>

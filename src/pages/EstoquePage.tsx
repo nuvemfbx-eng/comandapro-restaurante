@@ -42,8 +42,10 @@ export function EstoquePage({ onOpenCardapio }: EstoquePageProps) {
     fornecedores,
     compras,
     despesas,
+    staffUser,
     notify,
   } = useRestaurant();
+  const isAdmin = staffUser?.cargo === 'ADMIN';
 
   const [tab, setTab] = useState<'saldos' | 'movimentacoes' | 'compras' | 'fornecedores' | 'despesas'>('saldos');
   const [search, setSearch] = useState('');
@@ -452,14 +454,39 @@ export function EstoquePage({ onOpenCardapio }: EstoquePageProps) {
       {/* Tab: Suppliers */}
       {tab === 'fornecedores' && (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {fornecedores.map((f) => (
-            <div key={f.id} className="cp-card p-4 text-xs">
-              <p className="text-sm font-extrabold">{f.nome}</p>
-              <p className="mt-1 text-slate-500">CNPJ: {f.cnpj || '—'}</p>
-              <p className="text-slate-500">Tel: {f.telefone || '—'}</p>
-              <p className="text-slate-500">{f.email || ''}</p>
+          {fornecedores.length === 0 ? (
+            <div className="cp-card col-span-full p-8 text-center text-xs text-slate-400">
+              Nenhum fornecedor cadastrado.
             </div>
-          ))}
+          ) : (
+            fornecedores.map((f) => (
+              <div key={f.id} className="cp-card flex items-start justify-between gap-2 p-4 text-xs">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-extrabold">{f.nome}</p>
+                  <p className="mt-1 text-slate-500">CNPJ: {f.cnpj || '—'}</p>
+                  <p className="text-slate-500">Tel: {f.telefone || '—'}</p>
+                  <p className="truncate text-slate-500">{f.email || ''}</p>
+                </div>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      if (!window.confirm(`Excluir o fornecedor "${f.nome}"?`)) return;
+                      exec(async () => {
+                        await apiRequest(`/api/fornecedores/${f.id}`, { method: 'DELETE' });
+                        notify('success', `Fornecedor "${f.nome}" excluído.`);
+                      });
+                    }}
+                    className="shrink-0 rounded-lg border border-red-200 p-1.5 text-red-600 hover:bg-red-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/40"
+                    title="Excluir fornecedor (somente administrador)"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            ))
+          )}
         </div>
       )}
 
