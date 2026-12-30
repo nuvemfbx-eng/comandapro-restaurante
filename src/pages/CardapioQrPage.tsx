@@ -1316,16 +1316,31 @@ export function PublicQrMenuPage({
 
   const [feedback, setFeedback] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [menuLoading, setMenuLoading] = useState(!embeddedPreviewData);
+  const [menuError, setMenuError] = useState<string | null>(null);
 
   useEffect(() => {
     setActiveMesa((mesaNumero || '').trim());
   }, [mesaNumero]);
 
-  useEffect(() => {
+  const loadPublicMenu = () => {
     if (embeddedPreviewData) return;
+    setMenuLoading(true);
+    setMenuError(null);
     apiRequest<PublicMenuPayload>('/api/public/menu', { publicRoute: true })
-      .then(setFetchedData)
-      .catch(() => setFetchedData(null));
+      .then((res) => {
+        setFetchedData(res);
+      })
+      .catch((err) => {
+        setFetchedData(null);
+        setMenuError(err instanceof Error ? err.message : 'Não foi possível carregar o cardápio.');
+      })
+      .finally(() => setMenuLoading(false));
+  };
+
+  useEffect(() => {
+    loadPublicMenu();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [embeddedPreviewData]);
 
   const data = embeddedPreviewData || fetchedData;
@@ -1715,6 +1730,27 @@ export function PublicQrMenuPage({
                 Pedir a Conta
               </button>
             )}
+          </div>
+        )}
+
+        {menuLoading && !data && (
+          <div className="cp-card flex flex-col items-center justify-center gap-2 py-12 text-center">
+            <div className="h-8 w-8 animate-spin rounded-full border-4 border-stone-200 border-t-brand-600" />
+            <p className="text-xs font-semibold text-slate-500">Carregando cardápio...</p>
+          </div>
+        )}
+
+        {!menuLoading && menuError && !data && (
+          <div className="cp-card space-y-3 border-red-200 bg-red-50/80 p-5 text-center text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300">
+            <p className="font-bold">Não foi possível carregar o cardápio agora.</p>
+            <p className="opacity-80">{menuError}</p>
+            <button
+              type="button"
+              onClick={loadPublicMenu}
+              className="cp-btn-primary mx-auto text-xs"
+            >
+              Tentar novamente
+            </button>
           </div>
         )}
 

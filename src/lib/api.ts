@@ -8,6 +8,8 @@ export function createIdempotencyKey(prefix: string): string {
   return `${prefix}-${rand}`;
 }
 
+const CLOUD_RUN_API_ORIGIN = 'https://comandapro-restaurante-1044641365232.us-east1.run.app';
+
 export async function apiRequest<T = unknown>(
   path: string,
   options: {
@@ -29,11 +31,30 @@ export async function apiRequest<T = unknown>(
     headers['Authorization'] = `Bearer ${token}`;
   }
 
-  const res = await fetch(path, {
+  const fetchInit: RequestInit = {
     method: options.method || 'GET',
     headers,
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-  });
+  };
+
+  const canFallback =
+    typeof window !== 'undefined' &&
+    path.startsWith('/api/') &&
+    window.location.origin !== CLOUD_RUN_API_ORIGIN;
+
+  let res: Response;
+  try {
+    res = await fetch(path, fetchInit);
+    if (canFallback && (res.status >= 500 || res.status === 404)) {
+      res = await fetch(`${CLOUD_RUN_API_ORIGIN}${path}`, fetchInit);
+    }
+  } catch (err) {
+    if (canFallback) {
+      res = await fetch(`${CLOUD_RUN_API_ORIGIN}${path}`, fetchInit);
+    } else {
+      throw err;
+    }
+  }
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
