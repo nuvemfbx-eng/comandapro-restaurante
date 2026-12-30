@@ -16,8 +16,9 @@ import {
 import { useRestaurant } from '../context/RestaurantContext';
 import { apiRequest } from '../lib/api';
 import { ImageUploadField } from '../components/ImageUploadField';
+import { InsumoPackageFormModal } from '../components/InsumoPackageFormModal';
+import { formatUnitCostBR } from '../lib/insumoCost';
 import {
-  EstoqueItem,
   FichaTecnicaItem,
   GrupoAdicional,
   Produto,
@@ -47,15 +48,6 @@ export function CardapioPage({
   const [busy, setBusy] = useState(false);
 
   const [quickInsumoModal, setQuickInsumoModal] = useState(false);
-  const [quickInsumoBusy, setQuickInsumoBusy] = useState(false);
-  const [quickInsumoForm, setQuickInsumoForm] = useState({
-    nome: '',
-    tipo: 'ingrediente',
-    unidade: 'g',
-    quantidadeAtual: 1000,
-    estoqueMinimo: 200,
-    custoUnitario: 0,
-  });
 
   const setoresObjMap = useMemo(() => new Map(setores.map((s) => [s.id, s])), [setores]);
   const setoresMap = useMemo(() => new Map(setores.map((s) => [s.id, s.nome])), [setores]);
@@ -779,17 +771,7 @@ export function CardapioPage({
                   {can('estoque_gerenciar') && (
                     <button
                       type="button"
-                      onClick={() => {
-                        setQuickInsumoForm({
-                          nome: '',
-                          tipo: 'ingrediente',
-                          unidade: 'g',
-                          quantidadeAtual: 1000,
-                          estoqueMinimo: 200,
-                          custoUnitario: 0,
-                        });
-                        setQuickInsumoModal(true);
-                      }}
+                      onClick={() => setQuickInsumoModal(true)}
                       className="text-xs font-bold text-brand-600 hover:underline"
                     >
                       + Cadastrar Novo Insumo
@@ -853,7 +835,7 @@ export function CardapioPage({
                     >
                       {estoque.map((es) => (
                         <option key={es.id} value={es.id}>
-                          {es.nome} ({es.unidade}) — {formatBRL(es.custoUnitario)}/{es.unidade}
+                          {es.nome} ({es.unidade}) — {formatUnitCostBR(es.custoUnitario)}/{es.unidade}
                         </option>
                       ))}
                     </select>
@@ -966,123 +948,30 @@ export function CardapioPage({
       )}
 
       {/* Quick Create Insumo Modal (directly from Ficha Técnica) */}
-      {quickInsumoModal && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl dark:bg-[#181B1F]">
-            <h3 className="text-lg font-extrabold">Novo Insumo da Ficha Técnica</h3>
-            <p className="mt-1 text-xs text-slate-500">
-              Será salvo em <strong>Gestão → Insumos & Estoque</strong> e já vinculado a este prato.
-            </p>
-            <div className="mt-4 grid grid-cols-2 gap-3">
-              <div className="col-span-2">
-                <label className="cp-label">Nome do Insumo *</label>
-                <input
-                  value={quickInsumoForm.nome}
-                  onChange={(e) => setQuickInsumoForm({ ...quickInsumoForm, nome: e.target.value })}
-                  placeholder="Ex: Queijo Brie, Picanha, Azeite Trufado..."
-                  className="cp-input"
-                />
-              </div>
-              <div>
-                <label className="cp-label">Tipo</label>
-                <select
-                  value={quickInsumoForm.tipo}
-                  onChange={(e) => setQuickInsumoForm({ ...quickInsumoForm, tipo: e.target.value })}
-                  className="cp-input"
-                >
-                  <option value="ingrediente">Ingrediente (Ficha Téc.)</option>
-                  <option value="insumo">Insumo / Molho</option>
-                  <option value="bebida">Bebida</option>
-                  <option value="embalagem">Embalagem</option>
-                </select>
-              </div>
-              <div>
-                <label className="cp-label">Unidade da Receita</label>
-                <select
-                  value={quickInsumoForm.unidade}
-                  onChange={(e) => setQuickInsumoForm({ ...quickInsumoForm, unidade: e.target.value })}
-                  className="cp-input"
-                >
-                  {['g', 'kg', 'ml', 'L', 'un', 'fatia', 'folha', 'porção'].map((u) => (
-                    <option key={u} value={u}>
-                      {u}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="cp-label">Saldo Inicial ({quickInsumoForm.unidade})</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  value={quickInsumoForm.quantidadeAtual}
-                  onChange={(e) =>
-                    setQuickInsumoForm({ ...quickInsumoForm, quantidadeAtual: Number(e.target.value) })
-                  }
-                  className="cp-input font-mono"
-                />
-              </div>
-              <div>
-                <label className="cp-label">Custo por {quickInsumoForm.unidade} (R$)</label>
-                <input
-                  type="number"
-                  step="0.001"
-                  value={quickInsumoForm.custoUnitario}
-                  onChange={(e) =>
-                    setQuickInsumoForm({ ...quickInsumoForm, custoUnitario: Number(e.target.value) })
-                  }
-                  className="cp-input font-mono"
-                />
-              </div>
-            </div>
-            <div className="mt-5 flex justify-end gap-2">
-              <button onClick={() => setQuickInsumoModal(false)} className="cp-btn-secondary">
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={quickInsumoBusy || !quickInsumoForm.nome.trim()}
-                onClick={async () => {
-                  setQuickInsumoBusy(true);
-                  try {
-                    const created = await apiRequest<EstoqueItem>('/api/estoque', {
-                      method: 'POST',
-                      body: quickInsumoForm,
-                    });
-                    if (editing) {
-                      setEditing({
-                        ...editing,
-                        fichaTecnica: [
-                          ...(editing.fichaTecnica || []),
-                          {
-                            estoqueItemId: created.id,
-                            estoqueItemNome: created.nome,
-                            unidade: created.unidade,
-                            quantidade: 1,
-                          },
-                        ],
-                      });
-                    }
-                    notify('success', `Insumo "${created.nome}" cadastrado e vinculado!`);
-                    setQuickInsumoModal(false);
-                  } catch (err) {
-                    notify(
-                      'error',
-                      'Erro ao cadastrar insumo',
-                      err instanceof Error ? err.message : String(err)
-                    );
-                  } finally {
-                    setQuickInsumoBusy(false);
-                  }
-                }}
-                className="cp-btn-primary"
-              >
-                {quickInsumoBusy ? 'Salvando...' : 'Salvar e Vincular'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <InsumoPackageFormModal
+        open={quickInsumoModal}
+        mode="create"
+        onClose={() => setQuickInsumoModal(false)}
+        onError={(title, msg) => notify('error', title, msg)}
+        onSaved={(created) => {
+          if (editing) {
+            setEditing({
+              ...editing,
+              fichaTecnica: [
+                ...(editing.fichaTecnica || []),
+                {
+                  estoqueItemId: created.id,
+                  estoqueItemNome: created.nome,
+                  unidade: created.unidade,
+                  quantidade: 1,
+                },
+              ],
+            });
+          }
+          notify('success', `Insumo "${created.nome}" cadastrado e vinculado à ficha técnica!`);
+          setQuickInsumoModal(false);
+        }}
+      />
     </div>
   );
 }

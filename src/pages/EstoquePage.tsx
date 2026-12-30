@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import { useRestaurant } from '../context/RestaurantContext';
 import { apiRequest } from '../lib/api';
+import { InsumoModalMode, InsumoPackageFormModal } from '../components/InsumoPackageFormModal';
+import { formatUnitCostBR } from '../lib/insumoCost';
 import { EstoqueItem, formatBRL, formatDateTimeBR } from '../types/domain';
 
 interface EstoquePageProps {
@@ -48,6 +50,7 @@ export function EstoquePage({ onOpenCardapio }: EstoquePageProps) {
   const [tipoFilter, setTipoFilter] = useState<'todos' | 'ingrediente' | 'insumo' | 'bebida' | 'embalagem'>('todos');
 
   const [itemModalOpen, setItemModalOpen] = useState(false);
+  const [insumoModalMode, setInsumoModalMode] = useState<InsumoModalMode>('create');
   const [editingItem, setEditingItem] = useState<EstoqueItem | null>(null);
   const [movTarget, setMovTarget] = useState<EstoqueItem | null>(null);
   const [compraModal, setCompraModal] = useState(false);
@@ -55,14 +58,6 @@ export function EstoquePage({ onOpenCardapio }: EstoquePageProps) {
   const [despModal, setDespModal] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const [itemForm, setItemForm] = useState({
-    nome: '',
-    tipo: 'ingrediente',
-    unidade: 'g',
-    quantidadeAtual: 0,
-    estoqueMinimo: 1000,
-    custoUnitario: 0,
-  });
   const [movForm, setMovForm] = useState({ tipo: 'entrada', quantidade: 10, custoUnitario: 0, motivo: '' });
   const [fornForm, setFornForm] = useState({ nome: '', cnpj: '', telefone: '', email: '' });
   const [compraForm, setCompraForm] = useState({ fornecedorId: '', notaFiscal: '', estoqueItemId: '', quantidade: 10, custoUnitario: 0 });
@@ -111,37 +106,27 @@ export function EstoquePage({ onOpenCardapio }: EstoquePageProps) {
 
   const openNewInsumo = () => {
     setEditingItem(null);
-    setItemForm({
-      nome: '',
-      tipo: 'ingrediente',
-      unidade: 'g',
-      quantidadeAtual: 0,
-      estoqueMinimo: 1000,
-      custoUnitario: 0,
-    });
+    setInsumoModalMode('create');
     setItemModalOpen(true);
   };
 
   const openEditInsumo = (item: EstoqueItem) => {
     setEditingItem(item);
-    setItemForm({
-      nome: item.nome,
-      tipo: item.tipo,
-      unidade: item.unidade,
-      quantidadeAtual: item.quantidadeAtual,
-      estoqueMinimo: item.estoqueMinimo,
-      custoUnitario: item.custoUnitario,
-    });
+    setInsumoModalMode('edit');
     setItemModalOpen(true);
   };
 
-  const formatUnitCost = (val: number) =>
-    new Intl.NumberFormat('pt-BR', {
-      style: 'currency',
-      currency: 'BRL',
-      minimumFractionDigits: val > 0 && val < 0.1 ? 3 : 2,
-      maximumFractionDigits: 4,
-    }).format(Number.isFinite(val) ? val : 0);
+  const openPriceUpdateInsumo = (item: EstoqueItem) => {
+    setEditingItem(item);
+    setInsumoModalMode('price_update');
+    setItemModalOpen(true);
+  };
+
+  const formatShortDateBR = (iso?: string) => {
+    if (!iso) return '';
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+    return m ? `${m[3]}/${m[2]}/${m[1]}` : iso;
+  };
 
   return (
     <div className="space-y-5">
@@ -331,16 +316,37 @@ export function EstoquePage({ onOpenCardapio }: EstoquePageProps) {
                         <td className="py-3 pr-3 font-mono text-slate-500">
                           {item.estoqueMinimo} {item.unidade}
                         </td>
-                        <td className="py-3 pr-3 font-mono">
-                          {formatUnitCost(item.custoUnitario)}/{item.unidade}
+                        <td className="py-3 pr-3">
+                          <div className="font-mono font-semibold text-slate-800 dark:text-slate-100">
+                            {formatUnitCostBR(item.custoUnitario)}/{item.unidade}
+                          </div>
+                          {item.ultimoValorPago && item.quantidadeEmbalagemCompra ? (
+                            <div className="text-[11px] text-slate-500">
+                              {formatBRL(item.ultimoValorPago)} / {item.quantidadeEmbalagemCompra}
+                              {item.unidadeCompra || item.unidade}
+                              {item.dataUltimaCompra ? ` · ${formatShortDateBR(item.dataUltimaCompra)}` : ''}
+                            </div>
+                          ) : item.dataUltimaCompra ? (
+                            <div className="text-[11px] text-slate-500">
+                              Atualizado em {formatShortDateBR(item.dataUltimaCompra)}
+                            </div>
+                          ) : null}
                         </td>
                         <td className="py-3 text-right">
-                          <div className="inline-flex items-center gap-1.5">
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openPriceUpdateInsumo(item)}
+                              className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/70"
+                              title="Registrar novo preço de compra na data e ver histórico de custos"
+                            >
+                              Preço / Compra
+                            </button>
                             <button
                               type="button"
                               onClick={() => openEditInsumo(item)}
                               className="rounded-lg border border-stone-200 p-1.5 text-slate-600 hover:bg-stone-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                              title="Editar nome, unidade ou custo do insumo"
+                              title="Editar nome, unidade, embalagem ou rendimento do insumo"
                             >
                               <Edit3 className="h-3.5 w-3.5" />
                             </button>
@@ -507,117 +513,35 @@ export function EstoquePage({ onOpenCardapio }: EstoquePageProps) {
         </div>
       )}
 
-      {/* Modal: Cadastrar / Editar Insumo */}
-      {itemModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl dark:bg-[#181B1F]">
-            <h3 className="text-lg font-extrabold">
-              {editingItem ? `Editar Insumo: ${editingItem.nome}` : 'Novo Insumo para Ficha Técnica / Estoque'}
-            </h3>
-            <p className="mt-1 text-xs text-slate-500">
-              Depois de salvo, este insumo fica disponível para vincular nos pratos do Cardápio.
-            </p>
-            <div className="mt-4 grid grid-cols-2 gap-3">
-              <div className="col-span-2">
-                <label className="cp-label">Nome do Insumo *</label>
-                <input
-                  value={itemForm.nome}
-                  onChange={(e) => setItemForm({ ...itemForm, nome: e.target.value })}
-                  placeholder="Ex: Contra Filé, Queijo Coalho, Azeite..."
-                  className="cp-input"
-                />
-              </div>
-              <div>
-                <label className="cp-label">Tipo</label>
-                <select value={itemForm.tipo} onChange={(e) => setItemForm({ ...itemForm, tipo: e.target.value })} className="cp-input">
-                  <option value="ingrediente">Ingrediente (Ficha Téc.)</option>
-                  <option value="insumo">Insumo / Molho</option>
-                  <option value="bebida">Bebida</option>
-                  <option value="revenda">Revenda</option>
-                  <option value="embalagem">Embalagem</option>
-                </select>
-              </div>
-              <div>
-                <label className="cp-label">Unidade da Receita</label>
-                <select
-                  value={UNIT_OPTIONS.includes(itemForm.unidade) ? itemForm.unidade : 'un'}
-                  onChange={(e) => setItemForm({ ...itemForm, unidade: e.target.value })}
-                  className="cp-input"
-                >
-                  {UNIT_OPTIONS.map((u) => (
-                    <option key={u} value={u}>
-                      {u}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {!editingItem && (
-                <div>
-                  <label className="cp-label">Saldo Inicial ({itemForm.unidade})</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={itemForm.quantidadeAtual}
-                    onChange={(e) => setItemForm({ ...itemForm, quantidadeAtual: Number(e.target.value) })}
-                    className="cp-input font-mono"
-                  />
-                </div>
-              )}
-              <div className={editingItem ? 'col-span-2' : ''}>
-                <label className="cp-label">Estoque Mínimo ({itemForm.unidade})</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  value={itemForm.estoqueMinimo}
-                  onChange={(e) => setItemForm({ ...itemForm, estoqueMinimo: Number(e.target.value) })}
-                  className="cp-input font-mono"
-                />
-              </div>
-              <div className="col-span-2">
-                <label className="cp-label">Custo por {itemForm.unidade} (R$) — calcula o CMV na Ficha Técnica</label>
-                <input
-                  type="number"
-                  step="0.001"
-                  value={itemForm.custoUnitario}
-                  onChange={(e) => setItemForm({ ...itemForm, custoUnitario: Number(e.target.value) })}
-                  placeholder="Ex: 0.068 para R$ 68,00/kg em gramas (g)"
-                  className="cp-input font-mono"
-                />
-              </div>
-            </div>
-            <div className="mt-5 flex justify-end gap-2">
-              <button onClick={() => setItemModalOpen(false)} className="cp-btn-secondary">Cancelar</button>
-              <button
-                disabled={busy || !itemForm.nome.trim()}
-                onClick={() =>
-                  exec(async () => {
-                    if (editingItem) {
-                      await apiRequest(`/api/estoque/${editingItem.id}`, {
-                        method: 'PATCH',
-                        body: {
-                          nome: itemForm.nome,
-                          tipo: itemForm.tipo,
-                          unidade: itemForm.unidade,
-                          estoqueMinimo: itemForm.estoqueMinimo,
-                          custoUnitario: itemForm.custoUnitario,
-                        },
-                      });
-                      notify('success', 'Insumo atualizado!');
-                    } else {
-                      await apiRequest('/api/estoque', { method: 'POST', body: itemForm });
-                      notify('success', 'Insumo cadastrado! Já pode ser vinculado nas fichas técnicas.');
-                    }
-                    setItemModalOpen(false);
-                  })
-                }
-                className="cp-btn-primary"
-              >
-                {busy ? 'Salvando...' : editingItem ? 'Salvar Alterações' : 'Cadastrar Insumo'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Modal: Cadastrar / Editar / Atualizar Preço de Insumo */}
+      <InsumoPackageFormModal
+        open={itemModalOpen}
+        mode={insumoModalMode}
+        target={editingItem}
+        onClose={() => setItemModalOpen(false)}
+        onError={(title, msg) => notify('error', title, msg)}
+        onSaved={(savedItem, meta) => {
+          const updatedCount = meta?.updatedProductsCount || 0;
+          if (insumoModalMode === 'create') {
+            notify('success', `Insumo "${savedItem.nome}" cadastrado! Já pode ser usado na Ficha Técnica.`);
+          } else if (insumoModalMode === 'price_update') {
+            notify(
+              'success',
+              updatedCount > 0
+                ? `Novo custo salvo para "${savedItem.nome}" e ${updatedCount} prato(s) recalculado(s)!`
+                : `Novo custo salvo no histórico de "${savedItem.nome}"!`
+            );
+          } else {
+            notify(
+              'success',
+              updatedCount > 0
+                ? `Insumo "${savedItem.nome}" atualizado e ${updatedCount} prato(s) recalculado(s)!`
+                : `Insumo "${savedItem.nome}" atualizado!`
+            );
+          }
+          setItemModalOpen(false);
+        }}
+      />
 
       {movTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">

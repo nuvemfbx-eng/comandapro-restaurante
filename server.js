@@ -3740,24 +3740,125 @@ function roundUnitCost(n) {
   return Number.isFinite(num) ? Math.round(num * 10000) / 10000 : 0;
 }
 
+function getCompraConversion(unidadeCompra, fallbackRecipeUnit = 'un') {
+  const u = String(unidadeCompra || fallbackRecipeUnit || 'un').trim();
+  if (u === 'kg') return { unidadeCompra: 'kg', unidadeReceita: 'g', factor: 1000 };
+  if (u === 'L' || u === 'l') return { unidadeCompra: 'L', unidadeReceita: 'ml', factor: 1000 };
+  return { unidadeCompra: u, unidadeReceita: u, factor: 1 };
+}
+
+async function recomputeLinkedProductsCosts(estoqueItemId) {
+  try {
+    const [prodsSnap, estSnap] = await Promise.all([
+      db.collection('produtos').get(),
+      db.collection('estoque').get(),
+    ]);
+    const stockCostMap = new Map(estSnap.docs.map((d) => [d.id, Number(d.data().custoUnitario || 0)]));
+    const ts = nowIso();
+    const batch = db.batch();
+    let updatedCount = 0;
+
+    for (const pDoc of prodsSnap.docs) {
+      const pData = pDoc.data();
+      const ft = Array.isArray(pData.fichaTecnica) ? pData.fichaTecnica : [];
+      if (!ft.some((item) => item.estoqueItemId === estoqueItemId)) continue;
+
+      const calcCost = ft.reduce(
+        (acc, item) => acc + (stockCostMap.get(item.estoqueItemId) || 0) * Number(item.quantidade || 0),
+        0
+      );
+      batch.set(
+        db.collection('produtos_custos').doc(pDoc.id),
+        {
+          produtoId: pDoc.id,
+          custo: roundMoney(calcCost),
+          atualizadoEm: ts,
+          estabelecimentoId: DEFAULT_ESTAB_ID,
+        },
+        { merge: true }
+      );
+      updatedCount++;
+    }
+
+    if (updatedCount > 0) {
+      await batch.commit();
+    }
+    return updatedCount;
+  } catch (err) {
+    console.error('recomputeLinkedProductsCosts error:', err.message);
+    return 0;
+  }
+}
+
 app.post('/api/estoque', requireAuth, requirePerm('estoque_gerenciar'), async (req, res) => {
   try {
-    const { nome, tipo = 'ingrediente', unidade = 'g', quantidadeAtual = 0, estoqueMinimo = 5, custoUnitario = 0, fornecedorId = null } = req.body;
+    const {
+      nome,
+      tipo = 'ingrediente',
+      unidade = 'g',
+      quantidadeAtual = 0,
+      estoqueMinimo = 5,
+      custoUnitario = 0,
+      ultimoValorPago,
+      quantidadeEmbalagemCompra,
+      unidadeCompra,
+      fatorAproveitamento = 100,
+      dataUltimaCompra,
+      fornecedorId = null,
+    } = req.body;
+
     if (!nome) return res.status(400).json({ error: 'Nome do insumo é obrigatório.' });
+
+    const ts = nowIso();
+    const refDate = String(dataUltimaCompra || ts.slice(0, 10)).slice(0, 10);
+    const cleanUnidade = String(unidade).trim() || 'un';
+    const unitCost = roundUnitCost(custoUnitario);
+    const valorPagoNum = Number(ultimoValorPago || 0);
+    const qtdEmbNum = Number(quantidadeEmbalagemCompra || 0);
+    const aproveitNum = Math.max(1, Math.min(100, Number(fatorAproveitamento || 100)));
+
+    const historicoCustos = [];
+    if (valorPagoNum > 0 && qtdEmbNum > 0) {
+      historicoCustos.push({
+        id: `hc-${Date.now()}`,
+        data: refDate,
+        valorPago: roundMoney(valorPagoNum),
+        quantidadeEmbalagem: qtdEmbNum,
+        unidadeCompra: String(unidadeCompra || cleanUnidade),
+        unidadeReceita: cleanUnidade,
+        fatorAproveitamento: aproveitNum,
+        custoUnitario: unitCost,
+        registradoPor: req.staffUser.nome,
+        criadoEm: ts,
+      });
+    }
+
     const ref = db.collection('estoque').doc();
     const payload = {
       nome: String(nome).trim(),
       tipo,
-      unidade: String(unidade).trim() || 'un',
+      unidade: cleanUnidade,
       quantidadeAtual: roundMoney(quantidadeAtual),
       estoqueMinimo: roundMoney(estoqueMinimo),
-      custoUnitario: roundUnitCost(custoUnitario),
+      custoUnitario: unitCost,
+      ultimoValorPago: valorPagoNum > 0 ? roundMoney(valorPagoNum) : 0,
+      quantidadeEmbalagemCompra: qtdEmbNum > 0 ? qtdEmbNum : 1,
+      unidadeCompra: String(unidadeCompra || cleanUnidade),
+      fatorAproveitamento: aproveitNum,
+      dataUltimaCompra: refDate,
+      historicoCustos,
       fornecedorId,
       ativo: true,
       estabelecimentoId: DEFAULT_ESTAB_ID,
     };
     await ref.set(payload);
-    await writeAudit(req.staffUser, 'CRIAR_INSUMO', 'estoque', ref.id, `Cadastrou insumo ${payload.nome} (${payload.quantidadeAtual} ${payload.unidade})`);
+    await writeAudit(
+      req.staffUser,
+      'CRIAR_INSUMO',
+      'estoque',
+      ref.id,
+      `Cadastrou insumo ${payload.nome} (${payload.quantidadeAtual} ${payload.unidade} · R$ ${unitCost}/${payload.unidade})`
+    );
     return res.status(201).json({ id: ref.id, ...payload });
   } catch (err) {
     return res.status(500).json({ error: err.message });
@@ -3771,7 +3872,20 @@ app.patch('/api/estoque/:id', requireAuth, requirePerm('estoque_gerenciar'), asy
     if (!snap.exists) return res.status(404).json({ error: 'Insumo não encontrado.' });
     const prev = snap.data();
 
-    const { nome, tipo, unidade, estoqueMinimo, custoUnitario, ativo } = req.body || {};
+    const {
+      nome,
+      tipo,
+      unidade,
+      estoqueMinimo,
+      custoUnitario,
+      ultimoValorPago,
+      quantidadeEmbalagemCompra,
+      unidadeCompra,
+      fatorAproveitamento,
+      dataUltimaCompra,
+      ativo,
+    } = req.body || {};
+
     const updates = {};
     if (nome !== undefined) {
       const cleanNome = String(nome).trim();
@@ -3782,11 +3896,148 @@ app.patch('/api/estoque/:id', requireAuth, requirePerm('estoque_gerenciar'), asy
     if (unidade !== undefined) updates.unidade = String(unidade).trim() || prev.unidade;
     if (estoqueMinimo !== undefined) updates.estoqueMinimo = roundMoney(estoqueMinimo);
     if (custoUnitario !== undefined) updates.custoUnitario = roundUnitCost(custoUnitario);
+    if (ultimoValorPago !== undefined) updates.ultimoValorPago = roundMoney(ultimoValorPago);
+    if (quantidadeEmbalagemCompra !== undefined) {
+      updates.quantidadeEmbalagemCompra = Number(quantidadeEmbalagemCompra) || 1;
+    }
+    if (unidadeCompra !== undefined) updates.unidadeCompra = String(unidadeCompra);
+    if (fatorAproveitamento !== undefined) {
+      updates.fatorAproveitamento = Math.max(1, Math.min(100, Number(fatorAproveitamento) || 100));
+    }
+    if (dataUltimaCompra !== undefined) {
+      updates.dataUltimaCompra = String(dataUltimaCompra).slice(0, 10);
+    }
     if (ativo !== undefined) updates.ativo = Boolean(ativo);
 
+    // Se houve atualização de custo ou valor pago, registra no histórico datado
+    const nextUnitCost = updates.custoUnitario ?? Number(prev.custoUnitario || 0);
+    const costChanged = updates.custoUnitario !== undefined && updates.custoUnitario !== Number(prev.custoUnitario || 0);
+    if (
+      updates.ultimoValorPago > 0 &&
+      (costChanged ||
+        updates.ultimoValorPago !== Number(prev.ultimoValorPago || 0) ||
+        updates.dataUltimaCompra !== prev.dataUltimaCompra)
+    ) {
+      const prevHist = Array.isArray(prev.historicoCustos) ? prev.historicoCustos : [];
+      const ts = nowIso();
+      updates.historicoCustos = [
+        {
+          id: `hc-${Date.now()}`,
+          data: updates.dataUltimaCompra || ts.slice(0, 10),
+          valorPago: updates.ultimoValorPago,
+          quantidadeEmbalagem: updates.quantidadeEmbalagemCompra || prev.quantidadeEmbalagemCompra || 1,
+          unidadeCompra: updates.unidadeCompra || prev.unidadeCompra || updates.unidade || prev.unidade,
+          unidadeReceita: updates.unidade || prev.unidade,
+          fatorAproveitamento: updates.fatorAproveitamento || prev.fatorAproveitamento || 100,
+          custoUnitario: nextUnitCost,
+          registradoPor: req.staffUser.nome,
+          criadoEm: ts,
+        },
+        ...prevHist,
+      ].slice(0, 40);
+    }
+
     await ref.update(updates);
+    if (costChanged) {
+      await recomputeLinkedProductsCosts(ref.id);
+    }
     await writeAudit(req.staffUser, 'ATUALIZAR_INSUMO', 'estoque', ref.id, `Atualizou insumo ${updates.nome || prev.nome}`);
     return res.json({ id: ref.id, ...prev, ...updates });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/estoque/:id/registrar-preco', requireAuth, requirePerm('estoque_gerenciar'), async (req, res) => {
+  try {
+    const ref = db.collection('estoque').doc(req.params.id);
+    const snap = await ref.get();
+    if (!snap.exists) return res.status(404).json({ error: 'Insumo não encontrado.' });
+    const prev = snap.data();
+
+    const {
+      valorPago,
+      quantidadeEmbalagem,
+      unidadeCompra,
+      fatorAproveitamento = 100,
+      dataCompra,
+      numeroEmbalagens = 1,
+      somarAoEstoque = true,
+      observacao = '',
+    } = req.body || {};
+
+    const vPago = Number(valorPago);
+    const qEmb = Number(quantidadeEmbalagem);
+    if (!Number.isFinite(vPago) || vPago <= 0 || !Number.isFinite(qEmb) || qEmb <= 0) {
+      return res.status(400).json({ error: 'Informe o valor pago e o peso/quantidade da embalagem.' });
+    }
+
+    const conv = getCompraConversion(unidadeCompra, prev.unidade);
+    const aproveit = Math.max(1, Math.min(100, Number(fatorAproveitamento || 100)));
+    const usableQtyPerPkg = Math.round(qEmb * conv.factor * (aproveit / 100) * 100) / 100;
+    const newUnitCost = roundUnitCost(vPago / usableQtyPerPkg);
+    const ts = nowIso();
+    const refDate = String(dataCompra || ts.slice(0, 10)).slice(0, 10);
+
+    const numEmbs = Math.max(0, Number(numeroEmbalagens || 0));
+    const estoqueDelta = somarAoEstoque && numEmbs > 0 ? roundMoney(usableQtyPerPkg * numEmbs) : 0;
+    const novoSaldo = roundMoney(Number(prev.quantidadeAtual || 0) + estoqueDelta);
+
+    const entry = {
+      id: `hc-${Date.now()}`,
+      data: refDate,
+      valorPago: roundMoney(vPago),
+      quantidadeEmbalagem: qEmb,
+      unidadeCompra: conv.unidadeCompra,
+      unidadeReceita: conv.unidadeReceita,
+      fatorAproveitamento: aproveit,
+      custoUnitario: newUnitCost,
+      observacao: String(observacao || '').trim().slice(0, 160),
+      registradoPor: req.staffUser.nome,
+      criadoEm: ts,
+    };
+
+    const prevHist = Array.isArray(prev.historicoCustos) ? prev.historicoCustos : [];
+    const updates = {
+      unidade: conv.unidadeReceita,
+      custoUnitario: newUnitCost,
+      ultimoValorPago: roundMoney(vPago),
+      quantidadeEmbalagemCompra: qEmb,
+      unidadeCompra: conv.unidadeCompra,
+      fatorAproveitamento: aproveit,
+      dataUltimaCompra: refDate,
+      quantidadeAtual: novoSaldo,
+      historicoCustos: [entry, ...prevHist].slice(0, 40),
+    };
+
+    await ref.update(updates);
+
+    if (estoqueDelta > 0) {
+      await db.collection('movimentacoes_estoque').add({
+        estoqueItemId: ref.id,
+        estoqueItemNome: prev.nome,
+        tipo: 'entrada',
+        quantidade: estoqueDelta,
+        custoUnitario: newUnitCost,
+        itemPedidoId: null,
+        motivo: `Compra ${numEmbs}x ${qEmb}${conv.unidadeCompra} (${refDate}) — R$ ${vPago.toFixed(2)}/emb`,
+        usuarioId: req.staffUser.uid || req.staffUser.id,
+        usuarioNome: req.staffUser.nome,
+        criadoEm: ts,
+        estabelecimentoId: DEFAULT_ESTAB_ID,
+      });
+    }
+
+    const updatedProds = await recomputeLinkedProductsCosts(ref.id);
+    await writeAudit(
+      req.staffUser,
+      'ATUALIZAR_PRECO_INSUMO',
+      'estoque',
+      ref.id,
+      `${prev.nome}: R$ ${vPago.toFixed(2)} / ${qEmb}${conv.unidadeCompra} -> R$ ${newUnitCost}/${conv.unidadeReceita} em ${refDate}`
+    );
+
+    return res.json({ id: ref.id, ...prev, ...updates, updatedProductsCount: updatedProds });
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }
@@ -3850,7 +4101,7 @@ app.post('/api/estoque/:id/movimentacao', requireAuth, requirePerm('estoque_gere
 
     const updates = { quantidadeAtual: novoSaldo };
     if (custoUnitario !== undefined && Number(custoUnitario) >= 0) {
-      updates.custoUnitario = roundMoney(custoUnitario);
+      updates.custoUnitario = roundUnitCost(custoUnitario);
     }
     await estRef.update(updates);
 
@@ -3900,7 +4151,7 @@ app.post('/api/compras', requireAuth, requirePerm('estoque_gerenciar'), async (r
 
     for (const it of itens) {
       const qty = Math.abs(Number(it.quantidade || 0));
-      const custo = roundMoney(it.custoUnitario || 0);
+      const custo = roundUnitCost(it.custoUnitario || 0);
       total = roundMoney(total + qty * custo);
 
       const estRef = db.collection('estoque').doc(it.estoqueItemId);
@@ -3909,6 +4160,7 @@ app.post('/api/compras', requireAuth, requirePerm('estoque_gerenciar'), async (r
         await estRef.update({
           quantidadeAtual: roundMoney(Number(estSnap.data().quantidadeAtual || 0) + qty),
           custoUnitario: custo > 0 ? custo : estSnap.data().custoUnitario,
+          dataUltimaCompra: ts.slice(0, 10),
         });
         await db.collection('movimentacoes_estoque').add({
           estoqueItemId: it.estoqueItemId,

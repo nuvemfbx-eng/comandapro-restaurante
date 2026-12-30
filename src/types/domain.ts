@@ -444,6 +444,21 @@ export interface Pagamento {
   estabelecimentoId: string;
 }
 
+export interface HistoricoCustoInsumo {
+  id: string;
+  data: string; // YYYY-MM-DD
+  valorPago: number;
+  quantidadeEmbalagem: number;
+  unidadeCompra: string;
+  unidadeReceita: string;
+  fatorAproveitamento: number;
+  custoUnitario: number;
+  fornecedor?: string;
+  observacao?: string;
+  registradoPor?: string;
+  criadoEm: string;
+}
+
 export interface EstoqueItem {
   id: string;
   nome: string;
@@ -452,6 +467,12 @@ export interface EstoqueItem {
   quantidadeAtual: number;
   estoqueMinimo: number;
   custoUnitario: number;
+  ultimoValorPago?: number;
+  quantidadeEmbalagemCompra?: number;
+  unidadeCompra?: string;
+  fatorAproveitamento?: number;
+  dataUltimaCompra?: string;
+  historicoCustos?: HistoricoCustoInsumo[];
   fornecedorId?: string | null;
   ativo: boolean;
   estabelecimentoId: string;
