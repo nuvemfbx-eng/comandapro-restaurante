@@ -8,14 +8,34 @@ import {
   ShoppingCart,
   Receipt,
   CheckCircle2,
+  Search,
+  Edit3,
+  Trash2,
+  BookOpen,
+  Utensils,
 } from 'lucide-react';
 import { useRestaurant } from '../context/RestaurantContext';
 import { apiRequest } from '../lib/api';
 import { EstoqueItem, formatBRL, formatDateTimeBR } from '../types/domain';
 
-export function EstoquePage() {
+interface EstoquePageProps {
+  onOpenCardapio?: () => void;
+}
+
+const TIPO_LABELS: Record<string, string> = {
+  ingrediente: 'Ingrediente (Ficha Téc.)',
+  insumo: 'Insumo / Molho',
+  bebida: 'Bebida',
+  revenda: 'Revenda',
+  embalagem: 'Embalagem',
+};
+
+const UNIT_OPTIONS = ['g', 'kg', 'ml', 'L', 'un', 'fatia', 'folha', 'porção'];
+
+export function EstoquePage({ onOpenCardapio }: EstoquePageProps) {
   const {
     estoque,
+    produtos,
     movimentacoesEstoque,
     fornecedores,
     compras,
@@ -24,14 +44,25 @@ export function EstoquePage() {
   } = useRestaurant();
 
   const [tab, setTab] = useState<'saldos' | 'movimentacoes' | 'compras' | 'fornecedores' | 'despesas'>('saldos');
-  const [newItemModal, setNewItemModal] = useState(false);
+  const [search, setSearch] = useState('');
+  const [tipoFilter, setTipoFilter] = useState<'todos' | 'ingrediente' | 'insumo' | 'bebida' | 'embalagem'>('todos');
+
+  const [itemModalOpen, setItemModalOpen] = useState(false);
+  const [editingItem, setEditingItem] = useState<EstoqueItem | null>(null);
   const [movTarget, setMovTarget] = useState<EstoqueItem | null>(null);
   const [compraModal, setCompraModal] = useState(false);
   const [fornModal, setFornModal] = useState(false);
   const [despModal, setDespModal] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const [itemForm, setItemForm] = useState({ nome: '', tipo: 'ingrediente', unidade: 'un', quantidadeAtual: 0, estoqueMinimo: 10, custoUnitario: 0 });
+  const [itemForm, setItemForm] = useState({
+    nome: '',
+    tipo: 'ingrediente',
+    unidade: 'g',
+    quantidadeAtual: 0,
+    estoqueMinimo: 1000,
+    custoUnitario: 0,
+  });
   const [movForm, setMovForm] = useState({ tipo: 'entrada', quantidade: 10, custoUnitario: 0, motivo: '' });
   const [fornForm, setFornForm] = useState({ nome: '', cnpj: '', telefone: '', email: '' });
   const [compraForm, setCompraForm] = useState({ fornecedorId: '', notaFiscal: '', estoqueItemId: '', quantidade: 10, custoUnitario: 0 });
@@ -41,6 +72,31 @@ export function EstoquePage() {
     () => estoque.filter((e) => e.quantidadeAtual <= e.estoqueMinimo),
     [estoque]
   );
+
+  // Mapa de quantos e quais produtos usam cada insumo na ficha técnica
+  const usageByEstoqueId = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const p of produtos) {
+      for (const ft of p.fichaTecnica || []) {
+        if (!ft.estoqueItemId) continue;
+        const arr = map.get(ft.estoqueItemId) || [];
+        arr.push(p.nome);
+        map.set(ft.estoqueItemId, arr);
+      }
+    }
+    return map;
+  }, [produtos]);
+
+  const filteredEstoque = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return estoque.filter((item) => {
+      if (tipoFilter !== 'todos' && item.tipo !== tipoFilter) return false;
+      if (q && !item.nome.toLowerCase().includes(q) && !item.unidade.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [estoque, search, tipoFilter]);
 
   const exec = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -53,8 +109,71 @@ export function EstoquePage() {
     }
   };
 
+  const openNewInsumo = () => {
+    setEditingItem(null);
+    setItemForm({
+      nome: '',
+      tipo: 'ingrediente',
+      unidade: 'g',
+      quantidadeAtual: 0,
+      estoqueMinimo: 1000,
+      custoUnitario: 0,
+    });
+    setItemModalOpen(true);
+  };
+
+  const openEditInsumo = (item: EstoqueItem) => {
+    setEditingItem(item);
+    setItemForm({
+      nome: item.nome,
+      tipo: item.tipo,
+      unidade: item.unidade,
+      quantidadeAtual: item.quantidadeAtual,
+      estoqueMinimo: item.estoqueMinimo,
+      custoUnitario: item.custoUnitario,
+    });
+    setItemModalOpen(true);
+  };
+
+  const formatUnitCost = (val: number) =>
+    new Intl.NumberFormat('pt-BR', {
+      style: 'currency',
+      currency: 'BRL',
+      minimumFractionDigits: val > 0 && val < 0.1 ? 3 : 2,
+      maximumFractionDigits: 4,
+    }).format(Number.isFinite(val) ? val : 0);
+
   return (
     <div className="space-y-5">
+      {/* Banner explicativo claro conectando Insumos -> Ficha Técnica */}
+      <div className="cp-card flex flex-wrap items-center justify-between gap-3 border-brand-200/80 bg-brand-50/40 p-4 dark:border-brand-900/40 dark:bg-brand-950/20">
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-white shadow-xs">
+            <Utensils className="h-5 w-5" />
+          </div>
+          <div>
+            <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
+              Base de Insumos da Ficha Técnica & Estoque ({estoque.length} cadastrados)
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+              Todos os ingredientes e insumos usados para montar a <strong>Ficha Técnica</strong> dos pratos são cadastrados aqui. Ao lançar um pedido, o sistema dá baixa automática pelo consumo definido em cada receita.
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button onClick={openNewInsumo} className="cp-btn-primary text-xs">
+            <Plus className="h-4 w-4" />
+            Cadastrar Novo Insumo
+          </button>
+          {onOpenCardapio && (
+            <button onClick={onOpenCardapio} className="cp-btn-secondary text-xs">
+              <BookOpen className="h-3.5 w-3.5 text-brand-600" />
+              Ir para Cardápio & Ficha Técnica
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Alerts Banner */}
       {lowStock.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-950/30">
@@ -76,7 +195,7 @@ export function EstoquePage() {
         <div className="flex flex-wrap gap-2">
           {(
             [
-              ['saldos', 'Estoque Atual', Package],
+              ['saldos', 'Insumos & Estoque', Package],
               ['movimentacoes', 'Movimentações', ArrowUpDown],
               ['compras', 'Compras & Entradas', ShoppingCart],
               ['fornecedores', 'Fornecedores', Truck],
@@ -99,11 +218,6 @@ export function EstoquePage() {
         </div>
 
         <div className="flex gap-2">
-          {tab === 'saldos' && (
-            <button onClick={() => setNewItemModal(true)} className="cp-btn-primary text-xs">
-              <Plus className="h-4 w-4" /> Novo Insumo
-            </button>
-          )}
           {tab === 'compras' && (
             <button onClick={() => setCompraModal(true)} className="cp-btn-primary text-xs">
               <Plus className="h-4 w-4" /> Nova Compra
@@ -122,52 +236,147 @@ export function EstoquePage() {
         </div>
       </div>
 
-      {/* Tab: Current Stock */}
+      {/* Tab: Current Stock & Ficha Técnica Insumos */}
       {tab === 'saldos' && (
-        <div className="cp-card overflow-x-auto p-4">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-stone-200 text-slate-500 dark:border-slate-800">
-                <th className="py-2.5 pr-3">Insumo / Bebida</th>
-                <th className="py-2.5 pr-3">Tipo</th>
-                <th className="py-2.5 pr-3">Saldo Atual</th>
-                <th className="py-2.5 pr-3">Mínimo</th>
-                <th className="py-2.5 pr-3">Custo Unit.</th>
-                <th className="py-2.5 text-right">Movimentar</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-stone-100 dark:divide-slate-800">
-              {estoque.map((item) => {
-                const baixo = item.quantidadeAtual <= item.estoqueMinimo;
-                return (
-                  <tr key={item.id}>
-                    <td className="py-3 pr-3 font-bold">{item.nome}</td>
-                    <td className="py-3 pr-3 capitalize text-slate-500">{item.tipo}</td>
-                    <td className="py-3 pr-3 font-mono font-extrabold">
-                      <span className={baixo ? 'text-red-600' : 'text-emerald-700 dark:text-emerald-400'}>
-                        {item.quantidadeAtual} {item.unidade}
-                      </span>
-                    </td>
-                    <td className="py-3 pr-3 font-mono text-slate-500">
-                      {item.estoqueMinimo} {item.unidade}
-                    </td>
-                    <td className="py-3 pr-3 font-mono">{formatBRL(item.custoUnitario)}</td>
-                    <td className="py-3 text-right">
-                      <button
-                        onClick={() => {
-                          setMovTarget(item);
-                          setMovForm({ tipo: 'entrada', quantidade: 10, custoUnitario: item.custoUnitario, motivo: '' });
-                        }}
-                        className="cp-btn-secondary py-1 text-xs"
-                      >
-                        Entrada / Ajuste / Perda
-                      </button>
+        <div className="space-y-3">
+          {/* Busca + Filtro por Tipo */}
+          <div className="cp-card flex flex-wrap items-center justify-between gap-3 p-3.5">
+            <div className="relative min-w-[220px] flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Buscar insumo por nome ou unidade (ex: Contra Filé, Salmão, g)..."
+                className="cp-input pl-9 text-xs"
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                ['todos', `Todos (${estoque.length})`],
+                ['ingrediente', 'Ingredientes'],
+                ['insumo', 'Molhos / Insumos'],
+                ['bebida', 'Bebidas'],
+                ['embalagem', 'Embalagens'],
+              ].map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setTipoFilter(id as any)}
+                  className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                    tipoFilter === id
+                      ? 'bg-brand-600 text-white'
+                      : 'border border-stone-200 bg-stone-50 text-slate-600 hover:bg-stone-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="cp-card overflow-x-auto p-4">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-stone-200 text-slate-500 dark:border-slate-800">
+                  <th className="py-2.5 pr-3">Insumo / Ingrediente</th>
+                  <th className="py-2.5 pr-3">Tipo</th>
+                  <th className="py-2.5 pr-3">Uso na Ficha Técnica</th>
+                  <th className="py-2.5 pr-3">Saldo Atual</th>
+                  <th className="py-2.5 pr-3">Mínimo</th>
+                  <th className="py-2.5 pr-3">Custo Unit.</th>
+                  <th className="py-2.5 text-right">Ações</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100 dark:divide-slate-800">
+                {filteredEstoque.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-10 text-center text-slate-400">
+                      Nenhum insumo encontrado com este filtro.
                     </td>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                ) : (
+                  filteredEstoque.map((item) => {
+                    const baixo = item.quantidadeAtual <= item.estoqueMinimo;
+                    const usedDishes = usageByEstoqueId.get(item.id) || [];
+                    return (
+                      <tr key={item.id} className="hover:bg-stone-50/70 dark:hover:bg-slate-800/30">
+                        <td className="py-3 pr-3">
+                          <p className="font-bold text-slate-900 dark:text-white">{item.nome}</p>
+                          <p className="text-[11px] text-slate-400">Unidade base: {item.unidade}</p>
+                        </td>
+                        <td className="py-3 pr-3">
+                          <span className="rounded-lg bg-stone-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                            {TIPO_LABELS[item.tipo] || item.tipo}
+                          </span>
+                        </td>
+                        <td className="py-3 pr-3">
+                          {usedDishes.length > 0 ? (
+                            <span
+                              className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
+                              title={usedDishes.join(', ')}
+                            >
+                              {usedDishes.length} produto(s)
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">Sem vínculo</span>
+                          )}
+                        </td>
+                        <td className="py-3 pr-3 font-mono font-extrabold">
+                          <span className={baixo ? 'text-red-600' : 'text-emerald-700 dark:text-emerald-400'}>
+                            {item.quantidadeAtual} {item.unidade}
+                          </span>
+                        </td>
+                        <td className="py-3 pr-3 font-mono text-slate-500">
+                          {item.estoqueMinimo} {item.unidade}
+                        </td>
+                        <td className="py-3 pr-3 font-mono">
+                          {formatUnitCost(item.custoUnitario)}/{item.unidade}
+                        </td>
+                        <td className="py-3 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openEditInsumo(item)}
+                              className="rounded-lg border border-stone-200 p-1.5 text-slate-600 hover:bg-stone-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                              title="Editar nome, unidade ou custo do insumo"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMovTarget(item);
+                                setMovForm({ tipo: 'entrada', quantidade: 10, custoUnitario: item.custoUnitario, motivo: '' });
+                              }}
+                              className="cp-btn-secondary py-1 text-xs"
+                            >
+                              Entrada / Ajuste
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!window.confirm(`Excluir o insumo "${item.nome}"?`)) return;
+                                exec(async () => {
+                                  await apiRequest(`/api/estoque/${item.id}`, { method: 'DELETE' });
+                                  notify('success', 'Insumo removido do estoque');
+                                });
+                              }}
+                              className="rounded-lg p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                              title="Excluir insumo (somente se não estiver em uso)"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -298,57 +507,112 @@ export function EstoquePage() {
         </div>
       )}
 
-      {/* Modals */}
-      {newItemModal && (
+      {/* Modal: Cadastrar / Editar Insumo */}
+      {itemModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
           <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl dark:bg-[#181B1F]">
-            <h3 className="text-lg font-extrabold">Novo Insumo / Produto de Estoque</h3>
+            <h3 className="text-lg font-extrabold">
+              {editingItem ? `Editar Insumo: ${editingItem.nome}` : 'Novo Insumo para Ficha Técnica / Estoque'}
+            </h3>
+            <p className="mt-1 text-xs text-slate-500">
+              Depois de salvo, este insumo fica disponível para vincular nos pratos do Cardápio.
+            </p>
             <div className="mt-4 grid grid-cols-2 gap-3">
               <div className="col-span-2">
-                <label className="cp-label">Nome</label>
-                <input value={itemForm.nome} onChange={(e) => setItemForm({ ...itemForm, nome: e.target.value })} className="cp-input" />
+                <label className="cp-label">Nome do Insumo *</label>
+                <input
+                  value={itemForm.nome}
+                  onChange={(e) => setItemForm({ ...itemForm, nome: e.target.value })}
+                  placeholder="Ex: Contra Filé, Queijo Coalho, Azeite..."
+                  className="cp-input"
+                />
               </div>
               <div>
                 <label className="cp-label">Tipo</label>
                 <select value={itemForm.tipo} onChange={(e) => setItemForm({ ...itemForm, tipo: e.target.value })} className="cp-input">
-                  <option value="ingrediente">Ingrediente</option>
+                  <option value="ingrediente">Ingrediente (Ficha Téc.)</option>
+                  <option value="insumo">Insumo / Molho</option>
                   <option value="bebida">Bebida</option>
-                  <option value="insumo">Insumo</option>
                   <option value="revenda">Revenda</option>
                   <option value="embalagem">Embalagem</option>
                 </select>
               </div>
               <div>
-                <label className="cp-label">Unidade (un, g, ml, kg)</label>
-                <input value={itemForm.unidade} onChange={(e) => setItemForm({ ...itemForm, unidade: e.target.value })} className="cp-input" />
+                <label className="cp-label">Unidade da Receita</label>
+                <select
+                  value={UNIT_OPTIONS.includes(itemForm.unidade) ? itemForm.unidade : 'un'}
+                  onChange={(e) => setItemForm({ ...itemForm, unidade: e.target.value })}
+                  className="cp-input"
+                >
+                  {UNIT_OPTIONS.map((u) => (
+                    <option key={u} value={u}>
+                      {u}
+                    </option>
+                  ))}
+                </select>
               </div>
-              <div>
-                <label className="cp-label">Saldo Inicial</label>
-                <input type="number" value={itemForm.quantidadeAtual} onChange={(e) => setItemForm({ ...itemForm, quantidadeAtual: Number(e.target.value) })} className="cp-input" />
-              </div>
-              <div>
-                <label className="cp-label">Estoque Mínimo</label>
-                <input type="number" value={itemForm.estoqueMinimo} onChange={(e) => setItemForm({ ...itemForm, estoqueMinimo: Number(e.target.value) })} className="cp-input" />
+              {!editingItem && (
+                <div>
+                  <label className="cp-label">Saldo Inicial ({itemForm.unidade})</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={itemForm.quantidadeAtual}
+                    onChange={(e) => setItemForm({ ...itemForm, quantidadeAtual: Number(e.target.value) })}
+                    className="cp-input font-mono"
+                  />
+                </div>
+              )}
+              <div className={editingItem ? 'col-span-2' : ''}>
+                <label className="cp-label">Estoque Mínimo ({itemForm.unidade})</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={itemForm.estoqueMinimo}
+                  onChange={(e) => setItemForm({ ...itemForm, estoqueMinimo: Number(e.target.value) })}
+                  className="cp-input font-mono"
+                />
               </div>
               <div className="col-span-2">
-                <label className="cp-label">Custo Unitário (R$)</label>
-                <input type="number" step="0.01" value={itemForm.custoUnitario} onChange={(e) => setItemForm({ ...itemForm, custoUnitario: Number(e.target.value) })} className="cp-input" />
+                <label className="cp-label">Custo por {itemForm.unidade} (R$) — calcula o CMV na Ficha Técnica</label>
+                <input
+                  type="number"
+                  step="0.001"
+                  value={itemForm.custoUnitario}
+                  onChange={(e) => setItemForm({ ...itemForm, custoUnitario: Number(e.target.value) })}
+                  placeholder="Ex: 0.068 para R$ 68,00/kg em gramas (g)"
+                  className="cp-input font-mono"
+                />
               </div>
             </div>
             <div className="mt-5 flex justify-end gap-2">
-              <button onClick={() => setNewItemModal(false)} className="cp-btn-secondary">Cancelar</button>
+              <button onClick={() => setItemModalOpen(false)} className="cp-btn-secondary">Cancelar</button>
               <button
-                disabled={busy || !itemForm.nome}
+                disabled={busy || !itemForm.nome.trim()}
                 onClick={() =>
                   exec(async () => {
-                    await apiRequest('/api/estoque', { method: 'POST', body: itemForm });
-                    notify('success', 'Insumo cadastrado');
-                    setNewItemModal(false);
+                    if (editingItem) {
+                      await apiRequest(`/api/estoque/${editingItem.id}`, {
+                        method: 'PATCH',
+                        body: {
+                          nome: itemForm.nome,
+                          tipo: itemForm.tipo,
+                          unidade: itemForm.unidade,
+                          estoqueMinimo: itemForm.estoqueMinimo,
+                          custoUnitario: itemForm.custoUnitario,
+                        },
+                      });
+                      notify('success', 'Insumo atualizado!');
+                    } else {
+                      await apiRequest('/api/estoque', { method: 'POST', body: itemForm });
+                      notify('success', 'Insumo cadastrado! Já pode ser vinculado nas fichas técnicas.');
+                    }
+                    setItemModalOpen(false);
                   })
                 }
                 className="cp-btn-primary"
               >
-                Salvar
+                {busy ? 'Salvando...' : editingItem ? 'Salvar Alterações' : 'Cadastrar Insumo'}
               </button>
             </div>
           </div>
@@ -431,7 +695,7 @@ export function EstoquePage() {
                 </div>
                 <div>
                   <label className="cp-label">Custo Unit. (R$)</label>
-                  <input type="number" step="0.01" value={compraForm.custoUnitario} onChange={(e) => setCompraForm({ ...compraForm, custoUnitario: Number(e.target.value) })} className="cp-input" />
+                  <input type="number" step="0.001" value={compraForm.custoUnitario} onChange={(e) => setCompraForm({ ...compraForm, custoUnitario: Number(e.target.value) })} className="cp-input" />
                 </div>
               </div>
             </div>

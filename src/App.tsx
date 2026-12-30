@@ -136,9 +136,14 @@ function MainApp() {
         {activeTab === 'caixa' && <CaixaPage />}
         {activeTab === 'dashboard' && <DashboardPage />}
         {activeTab === 'cardapio' && (
-          <CardapioPage onOpenDigitalMenu={() => setActiveTab('qrcode')} />
+          <CardapioPage
+            onOpenDigitalMenu={() => setActiveTab('qrcode')}
+            onOpenInsumos={() => setActiveTab('estoque')}
+          />
         )}
-        {activeTab === 'estoque' && <EstoquePage />}
+        {activeTab === 'estoque' && (
+          <EstoquePage onOpenCardapio={() => setActiveTab('cardapio')} />
+        )}
         {activeTab === 'fluxo_caixa' && <FluxoCaixaPage />}
         {activeTab === 'relatorios' && <RelatoriosPage />}
         {activeTab === 'delivery' && <DeliveryPage />}

@@ -3735,18 +3735,23 @@ app.post('/api/comandas/:id/pagamentos', requireAuth, requirePerm('caixa_operar'
 // =========================================================================
 // 9. ESTOQUE, FORNECEDORES, COMPRAS E DESPESAS
 // =========================================================================
+function roundUnitCost(n) {
+  const num = Number(n);
+  return Number.isFinite(num) ? Math.round(num * 10000) / 10000 : 0;
+}
+
 app.post('/api/estoque', requireAuth, requirePerm('estoque_gerenciar'), async (req, res) => {
   try {
-    const { nome, tipo = 'ingrediente', unidade = 'un', quantidadeAtual = 0, estoqueMinimo = 5, custoUnitario = 0, fornecedorId = null } = req.body;
+    const { nome, tipo = 'ingrediente', unidade = 'g', quantidadeAtual = 0, estoqueMinimo = 5, custoUnitario = 0, fornecedorId = null } = req.body;
     if (!nome) return res.status(400).json({ error: 'Nome do insumo é obrigatório.' });
     const ref = db.collection('estoque').doc();
     const payload = {
       nome: String(nome).trim(),
       tipo,
-      unidade: String(unidade).trim(),
+      unidade: String(unidade).trim() || 'un',
       quantidadeAtual: roundMoney(quantidadeAtual),
       estoqueMinimo: roundMoney(estoqueMinimo),
-      custoUnitario: roundMoney(custoUnitario),
+      custoUnitario: roundUnitCost(custoUnitario),
       fornecedorId,
       ativo: true,
       estabelecimentoId: DEFAULT_ESTAB_ID,
@@ -3754,6 +3759,64 @@ app.post('/api/estoque', requireAuth, requirePerm('estoque_gerenciar'), async (r
     await ref.set(payload);
     await writeAudit(req.staffUser, 'CRIAR_INSUMO', 'estoque', ref.id, `Cadastrou insumo ${payload.nome} (${payload.quantidadeAtual} ${payload.unidade})`);
     return res.status(201).json({ id: ref.id, ...payload });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+app.patch('/api/estoque/:id', requireAuth, requirePerm('estoque_gerenciar'), async (req, res) => {
+  try {
+    const ref = db.collection('estoque').doc(req.params.id);
+    const snap = await ref.get();
+    if (!snap.exists) return res.status(404).json({ error: 'Insumo não encontrado.' });
+    const prev = snap.data();
+
+    const { nome, tipo, unidade, estoqueMinimo, custoUnitario, ativo } = req.body || {};
+    const updates = {};
+    if (nome !== undefined) {
+      const cleanNome = String(nome).trim();
+      if (!cleanNome) return res.status(400).json({ error: 'Nome do insumo não pode ficar vazio.' });
+      updates.nome = cleanNome;
+    }
+    if (tipo !== undefined) updates.tipo = String(tipo).trim();
+    if (unidade !== undefined) updates.unidade = String(unidade).trim() || prev.unidade;
+    if (estoqueMinimo !== undefined) updates.estoqueMinimo = roundMoney(estoqueMinimo);
+    if (custoUnitario !== undefined) updates.custoUnitario = roundUnitCost(custoUnitario);
+    if (ativo !== undefined) updates.ativo = Boolean(ativo);
+
+    await ref.update(updates);
+    await writeAudit(req.staffUser, 'ATUALIZAR_INSUMO', 'estoque', ref.id, `Atualizou insumo ${updates.nome || prev.nome}`);
+    return res.json({ id: ref.id, ...prev, ...updates });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/estoque/:id', requireAuth, requirePerm('estoque_gerenciar'), async (req, res) => {
+  try {
+    const ref = db.collection('estoque').doc(req.params.id);
+    const snap = await ref.get();
+    if (!snap.exists) return res.status(404).json({ error: 'Insumo não encontrado.' });
+    const prev = snap.data();
+
+    // Impede excluir insumo se ainda estiver vinculado à ficha técnica de algum produto
+    const prodsSnap = await db.collection('produtos').get();
+    const usedBy = [];
+    for (const p of prodsSnap.docs) {
+      const ft = p.data().fichaTecnica;
+      if (Array.isArray(ft) && ft.some((item) => item.estoqueItemId === ref.id)) {
+        usedBy.push(p.data().nome);
+      }
+    }
+    if (usedBy.length > 0) {
+      return res.status(409).json({
+        error: `Este insumo está em uso na ficha técnica de ${usedBy.length} produto(s) (${usedBy.slice(0, 3).join(', ')}). Desvincule antes de excluir.`,
+      });
+    }
+
+    await ref.delete();
+    await writeAudit(req.staffUser, 'EXCLUIR_INSUMO', 'estoque', ref.id, `Excluiu insumo ${prev.nome}`);
+    return res.json({ ok: true });
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }

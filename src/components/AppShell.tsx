@@ -128,7 +128,7 @@ export function AppShell({ activeTab, onSelectTab, children }: AppShellProps) {
     { id: 'dashboard', label: 'Painel Principal', shortLabel: 'Painel', icon: LayoutDashboard, group: 'gestao', perm: 'dashboard_ver' },
     { id: 'cardapio', label: 'Cardápio & Produtos', shortLabel: 'Cardápio', icon: BookOpen, group: 'gestao', perm: 'cardapio_gerenciar' },
     { id: 'qrcode', label: 'Cardápio Digital', shortLabel: 'Digital', icon: QrCode, group: 'gestao', perm: 'cardapio_gerenciar' },
-    { id: 'estoque', label: 'Estoque & Ficha Téc.', shortLabel: 'Estoque', icon: Package, group: 'gestao', perm: 'estoque_gerenciar' },
+    { id: 'estoque', label: 'Insumos & Estoque', shortLabel: 'Insumos', icon: Package, group: 'gestao', perm: 'estoque_gerenciar' },
     { id: 'fluxo_caixa', label: 'Fluxo de Caixa', shortLabel: 'Fluxo', icon: Wallet, group: 'gestao', perm: 'relatorios_ver' },
     { id: 'relatorios', label: 'Relatórios & Financeiro', shortLabel: 'Relat.', icon: BarChart3, group: 'gestao', perm: 'relatorios_ver' },
 

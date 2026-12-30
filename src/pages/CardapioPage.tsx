@@ -11,11 +11,13 @@ import {
   QrCode,
   EyeOff,
   X,
+  Package,
 } from 'lucide-react';
 import { useRestaurant } from '../context/RestaurantContext';
 import { apiRequest } from '../lib/api';
 import { ImageUploadField } from '../components/ImageUploadField';
 import {
+  EstoqueItem,
   FichaTecnicaItem,
   GrupoAdicional,
   Produto,
@@ -25,8 +27,14 @@ import {
 
 const SELO_PRESETS = ['Sugestão do Chef', 'Mais Pedido', 'Novo', 'Especial da Casa', 'Promoção'];
 
-export function CardapioPage({ onOpenDigitalMenu }: { onOpenDigitalMenu?: () => void }) {
-  const { produtos, categorias, setores, estoque, notify } = useRestaurant();
+export function CardapioPage({
+  onOpenDigitalMenu,
+  onOpenInsumos,
+}: {
+  onOpenDigitalMenu?: () => void;
+  onOpenInsumos?: () => void;
+}) {
+  const { produtos, categorias, setores, estoque, can, notify } = useRestaurant();
 
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState('todas');
@@ -37,6 +45,17 @@ export function CardapioPage({ onOpenDigitalMenu }: { onOpenDigitalMenu?: () => 
 
   const [editing, setEditing] = useState<Partial<Produto> | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const [quickInsumoModal, setQuickInsumoModal] = useState(false);
+  const [quickInsumoBusy, setQuickInsumoBusy] = useState(false);
+  const [quickInsumoForm, setQuickInsumoForm] = useState({
+    nome: '',
+    tipo: 'ingrediente',
+    unidade: 'g',
+    quantidadeAtual: 1000,
+    estoqueMinimo: 200,
+    custoUnitario: 0,
+  });
 
   const setoresObjMap = useMemo(() => new Map(setores.map((s) => [s.id, s])), [setores]);
   const setoresMap = useMemo(() => new Map(setores.map((s) => [s.id, s.nome])), [setores]);
@@ -188,6 +207,12 @@ export function CardapioPage({ onOpenDigitalMenu }: { onOpenDigitalMenu?: () => 
         </div>
 
         <div className="flex flex-wrap gap-2">
+          {onOpenInsumos && can('estoque_gerenciar') && (
+            <button onClick={onOpenInsumos} className="cp-btn-secondary text-xs">
+              <Package className="h-4 w-4 text-emerald-600" />
+              Insumos da Ficha Técnica ({estoque.length})
+            </button>
+          )}
           {onOpenDigitalMenu && (
             <button onClick={onOpenDigitalMenu} className="cp-btn-secondary text-xs">
               <QrCode className="h-4 w-4 text-brand-600" />
@@ -736,7 +761,7 @@ export function CardapioPage({ onOpenDigitalMenu }: { onOpenDigitalMenu?: () => 
             {/* Technical Sheet (Ficha Técnica) linked to Stock */}
             <div className="mt-5 border-t border-stone-200 pt-4 dark:border-slate-800">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <p className="text-xs font-extrabold uppercase">
                     Ficha Técnica (Baixa Automática de Estoque)
                   </p>
@@ -750,32 +775,56 @@ export function CardapioPage({ onOpenDigitalMenu }: { onOpenDigitalMenu?: () => 
                     </span>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const first = estoque.find((e) => e.tipo === 'ingrediente') || estoque[0];
-                    if (!first) {
-                      notify('warning', 'Cadastre um insumo na aba Estoque primeiro.');
-                      return;
-                    }
-                    setEditing({
-                      ...editing,
-                      fichaTecnica: [
-                        ...(editing.fichaTecnica || []),
-                        {
-                          estoqueItemId: first.id,
-                          estoqueItemNome: first.nome,
-                          unidade: first.unidade,
-                          quantidade: 1,
-                        },
-                      ],
-                    });
-                  }}
-                  className="text-xs font-bold text-emerald-600 hover:underline"
-                >
-                  + Vincular Insumo
-                </button>
+                <div className="flex flex-wrap items-center gap-3">
+                  {can('estoque_gerenciar') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickInsumoForm({
+                          nome: '',
+                          tipo: 'ingrediente',
+                          unidade: 'g',
+                          quantidadeAtual: 1000,
+                          estoqueMinimo: 200,
+                          custoUnitario: 0,
+                        });
+                        setQuickInsumoModal(true);
+                      }}
+                      className="text-xs font-bold text-brand-600 hover:underline"
+                    >
+                      + Cadastrar Novo Insumo
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const first = estoque.find((e) => e.tipo === 'ingrediente') || estoque[0];
+                      if (!first) {
+                        notify('warning', 'Cadastre um insumo clicando em "+ Cadastrar Novo Insumo" ou na aba Insumos & Estoque.');
+                        return;
+                      }
+                      setEditing({
+                        ...editing,
+                        fichaTecnica: [
+                          ...(editing.fichaTecnica || []),
+                          {
+                            estoqueItemId: first.id,
+                            estoqueItemNome: first.nome,
+                            unidade: first.unidade,
+                            quantidade: 1,
+                          },
+                        ],
+                      });
+                    }}
+                    className="text-xs font-bold text-emerald-600 hover:underline"
+                  >
+                    + Vincular Insumo
+                  </button>
+                </div>
               </div>
+              <p className="mt-1 text-[11px] text-slate-500">
+                Os insumos listados abaixo ficam cadastrados em <strong>Gestão → Insumos & Estoque</strong> (você também pode criar um novo insumo direto por aqui).
+              </p>
 
               {isFoodProductForm(editing) && (editing.fichaTecnica || []).length === 0 && (
                 <p className="mt-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
@@ -910,6 +959,125 @@ export function CardapioPage({ onOpenDigitalMenu }: { onOpenDigitalMenu?: () => 
               </button>
               <button onClick={handleCreateCategory} disabled={busy} className="cp-btn-primary">
                 Criar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Quick Create Insumo Modal (directly from Ficha Técnica) */}
+      {quickInsumoModal && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl dark:bg-[#181B1F]">
+            <h3 className="text-lg font-extrabold">Novo Insumo da Ficha Técnica</h3>
+            <p className="mt-1 text-xs text-slate-500">
+              Será salvo em <strong>Gestão → Insumos & Estoque</strong> e já vinculado a este prato.
+            </p>
+            <div className="mt-4 grid grid-cols-2 gap-3">
+              <div className="col-span-2">
+                <label className="cp-label">Nome do Insumo *</label>
+                <input
+                  value={quickInsumoForm.nome}
+                  onChange={(e) => setQuickInsumoForm({ ...quickInsumoForm, nome: e.target.value })}
+                  placeholder="Ex: Queijo Brie, Picanha, Azeite Trufado..."
+                  className="cp-input"
+                />
+              </div>
+              <div>
+                <label className="cp-label">Tipo</label>
+                <select
+                  value={quickInsumoForm.tipo}
+                  onChange={(e) => setQuickInsumoForm({ ...quickInsumoForm, tipo: e.target.value })}
+                  className="cp-input"
+                >
+                  <option value="ingrediente">Ingrediente (Ficha Téc.)</option>
+                  <option value="insumo">Insumo / Molho</option>
+                  <option value="bebida">Bebida</option>
+                  <option value="embalagem">Embalagem</option>
+                </select>
+              </div>
+              <div>
+                <label className="cp-label">Unidade da Receita</label>
+                <select
+                  value={quickInsumoForm.unidade}
+                  onChange={(e) => setQuickInsumoForm({ ...quickInsumoForm, unidade: e.target.value })}
+                  className="cp-input"
+                >
+                  {['g', 'kg', 'ml', 'L', 'un', 'fatia', 'folha', 'porção'].map((u) => (
+                    <option key={u} value={u}>
+                      {u}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="cp-label">Saldo Inicial ({quickInsumoForm.unidade})</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={quickInsumoForm.quantidadeAtual}
+                  onChange={(e) =>
+                    setQuickInsumoForm({ ...quickInsumoForm, quantidadeAtual: Number(e.target.value) })
+                  }
+                  className="cp-input font-mono"
+                />
+              </div>
+              <div>
+                <label className="cp-label">Custo por {quickInsumoForm.unidade} (R$)</label>
+                <input
+                  type="number"
+                  step="0.001"
+                  value={quickInsumoForm.custoUnitario}
+                  onChange={(e) =>
+                    setQuickInsumoForm({ ...quickInsumoForm, custoUnitario: Number(e.target.value) })
+                  }
+                  className="cp-input font-mono"
+                />
+              </div>
+            </div>
+            <div className="mt-5 flex justify-end gap-2">
+              <button onClick={() => setQuickInsumoModal(false)} className="cp-btn-secondary">
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={quickInsumoBusy || !quickInsumoForm.nome.trim()}
+                onClick={async () => {
+                  setQuickInsumoBusy(true);
+                  try {
+                    const created = await apiRequest<EstoqueItem>('/api/estoque', {
+                      method: 'POST',
+                      body: quickInsumoForm,
+                    });
+                    if (editing) {
+                      setEditing({
+                        ...editing,
+                        fichaTecnica: [
+                          ...(editing.fichaTecnica || []),
+                          {
+                            estoqueItemId: created.id,
+                            estoqueItemNome: created.nome,
+                            unidade: created.unidade,
+                            quantidade: 1,
+                          },
+                        ],
+                      });
+                    }
+                    notify('success', `Insumo "${created.nome}" cadastrado e vinculado!`);
+                    setQuickInsumoModal(false);
+                  } catch (err) {
+                    notify(
+                      'error',
+                      'Erro ao cadastrar insumo',
+                      err instanceof Error ? err.message : String(err)
+                    );
+                  } finally {
+                    setQuickInsumoBusy(false);
+                  }
+                }}
+                className="cp-btn-primary"
+              >
+                {quickInsumoBusy ? 'Salvando...' : 'Salvar e Vincular'}
               </button>
             </div>
           </div>
