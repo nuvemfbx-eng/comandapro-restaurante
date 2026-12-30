@@ -10,9 +10,7 @@ import {
   ShieldCheck,
   Mail,
   Lock,
-  User,
   LogIn,
-  UserPlus,
 } from 'lucide-react';
 import { useRestaurant } from '../context/RestaurantContext';
 import { formatCpf } from '../lib/cpf';
@@ -24,7 +22,6 @@ interface WelcomeAuthScreenProps {
 export function WelcomeAuthScreen({ onOpenQrMenu }: WelcomeAuthScreenProps) {
   const {
     signInWithEmail,
-    registerWithEmail,
     resetPassword,
     authLoading,
     authError,
@@ -32,11 +29,8 @@ export function WelcomeAuthScreen({ onOpenQrMenu }: WelcomeAuthScreenProps) {
     firebaseUser,
   } = useRestaurant();
 
-  const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [nome, setNome] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
 
   const handleIdentifierChange = (val: string) => {
@@ -57,23 +51,7 @@ export function WelcomeAuthScreen({ onOpenQrMenu }: WelcomeAuthScreenProps) {
       return;
     }
 
-    if (mode === 'register') {
-      if (nome.trim().length < 2) {
-        setLocalError('Informe seu nome completo.');
-        return;
-      }
-      if (password.length < 6) {
-        setLocalError('A senha deve ter no mínimo 6 caracteres.');
-        return;
-      }
-      if (password !== confirmPassword) {
-        setLocalError('As senhas digitadas não coincidem.');
-        return;
-      }
-      await registerWithEmail(nome.trim(), email.trim(), password);
-    } else {
-      await signInWithEmail(email.trim(), password);
-    }
+    await signInWithEmail(email.trim(), password);
   };
 
   const handleForgot = async () => {
@@ -179,48 +157,14 @@ export function WelcomeAuthScreen({ onOpenQrMenu }: WelcomeAuthScreenProps) {
             <div className="cp-card p-6 sm:p-8">
               <div className="mb-4 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-brand-600 dark:text-brand-400">
                 <ShieldCheck className="h-4 w-4" />
-                Acesso Individual por Cadastro
-              </div>
-
-              {/* Mode Switcher */}
-              <div className="mb-5 grid grid-cols-2 gap-1.5 rounded-xl bg-stone-100 p-1 dark:bg-slate-800/80">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('login');
-                    setLocalError(null);
-                  }}
-                  className={`rounded-lg py-2 text-xs font-bold transition ${
-                    mode === 'login'
-                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
-                      : 'text-slate-500 hover:text-slate-700 dark:text-slate-400'
-                  }`}
-                >
-                  Entrar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('register');
-                    setLocalError(null);
-                  }}
-                  className={`rounded-lg py-2 text-xs font-bold transition ${
-                    mode === 'register'
-                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
-                      : 'text-slate-500 hover:text-slate-700 dark:text-slate-400'
-                  }`}
-                >
-                  Criar Cadastro
-                </button>
+                Acesso Restrito da Equipe
               </div>
 
               <h2 className="text-xl font-bold text-slate-900 dark:text-white">
-                {mode === 'login' ? 'Entrar com e-mail ou CPF' : 'Criar conta de acesso'}
+                Entrar com e-mail ou CPF
               </h2>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                {mode === 'login'
-                  ? 'Use o e-mail ou CPF e a senha cadastrados pelo Administrador.'
-                  : 'Informe seu e-mail ou CPF. O primeiro cadastro configura o Administrador do restaurante.'}
+                Use o e-mail ou CPF e a senha cadastrados pelo Administrador dentro do painel.
               </p>
 
               {displayError && (
@@ -245,26 +189,6 @@ export function WelcomeAuthScreen({ onOpenQrMenu }: WelcomeAuthScreenProps) {
               )}
 
               <form onSubmit={handleSubmit} className="mt-5 space-y-3.5">
-                {mode === 'register' && (
-                  <div>
-                    <label className="cp-label" htmlFor="auth-nome">
-                      Nome Completo
-                    </label>
-                    <div className="relative">
-                      <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                      <input
-                        id="auth-nome"
-                        type="text"
-                        required
-                        value={nome}
-                        onChange={(e) => setNome(e.target.value)}
-                        placeholder="Ex: João Silva"
-                        className="cp-input pl-10"
-                      />
-                    </div>
-                  </div>
-                )}
-
                 <div>
                   <label className="cp-label" htmlFor="auth-email">
                     E-mail ou CPF
@@ -295,7 +219,7 @@ export function WelcomeAuthScreen({ onOpenQrMenu }: WelcomeAuthScreenProps) {
                       type="password"
                       required
                       minLength={6}
-                      autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                      autoComplete="current-password"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="Mínimo 6 caracteres"
@@ -304,61 +228,34 @@ export function WelcomeAuthScreen({ onOpenQrMenu }: WelcomeAuthScreenProps) {
                   </div>
                 </div>
 
-                {mode === 'register' && (
-                  <div>
-                    <label className="cp-label" htmlFor="auth-confirm-password">
-                      Confirmar Senha
-                    </label>
-                    <div className="relative">
-                      <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                      <input
-                        id="auth-confirm-password"
-                        type="password"
-                        required
-                        minLength={6}
-                        autoComplete="new-password"
-                        value={confirmPassword}
-                        onChange={(e) => setConfirmPassword(e.target.value)}
-                        placeholder="Repita a senha"
-                        className="cp-input pl-10"
-                      />
-                    </div>
-                  </div>
-                )}
-
                 <button
                   id="btn-auth-submit"
                   type="submit"
                   disabled={authLoading}
                   className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-brand-600 px-5 py-3.5 text-sm font-bold text-white shadow-sm transition hover:bg-brand-700 active:scale-[0.99] disabled:opacity-60"
                 >
-                  {mode === 'login' ? <LogIn className="h-4 w-4" /> : <UserPlus className="h-4 w-4" />}
-                  {authLoading
-                    ? 'Processando...'
-                    : mode === 'login'
-                    ? 'Entrar no Sistema'
-                    : 'Criar Cadastro e Entrar'}
+                  <LogIn className="h-4 w-4" />
+                  {authLoading ? 'Processando...' : 'Entrar no Sistema'}
                 </button>
 
-                {mode === 'login' && (
-                  <div className="text-center">
-                    <button
-                      type="button"
-                      onClick={handleForgot}
-                      className="text-xs font-semibold text-brand-600 hover:underline dark:text-brand-400"
-                    >
-                      Esqueci minha senha
-                    </button>
-                  </div>
-                )}
+                <div className="text-center">
+                  <button
+                    type="button"
+                    onClick={handleForgot}
+                    className="text-xs font-semibold text-brand-600 hover:underline dark:text-brand-400"
+                  >
+                    Esqueci minha senha
+                  </button>
+                </div>
               </form>
 
               <div className="mt-6 border-t border-stone-200 pt-4 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
                 <p className="font-semibold text-slate-700 dark:text-slate-300">
-                  Perfis com login e permissões individuais:
+                  Novos acessos:
                 </p>
                 <p className="mt-1">
-                  Administrador · Gerente · Garçom (Celular) · Caixa (PDV) · Cozinha (KDS) · Bar (KDS)
+                  O cadastro de funcionários é feito exclusivamente pelo Administrador em{' '}
+                  <strong>Equipe &amp; Auditoria</strong>.
                 </p>
               </div>
             </div>
