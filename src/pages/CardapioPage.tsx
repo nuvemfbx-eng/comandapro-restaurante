@@ -49,10 +49,23 @@ export function CardapioPage({ onOpenDigitalMenu }: { onOpenDigitalMenu?: () => 
     if (prod.setorId === 'setor-bar' || prod.setorId === 'setor-caixa' || setorCod === 'BAR' || setorCod === 'CAIXA') {
       return false;
     }
-    const drinkCats = new Set(['cat-cervejas', 'cat-refrigerantes', 'cat-sucos', 'cat-drinks', 'cat-bebidas']);
+    const drinkCats = new Set([
+      'cat-cervejas',
+      'cat-cervejas-600',
+      'cat-chopp',
+      'cat-long-neck',
+      'cat-especiais-bebidas',
+      'cat-artesanais',
+      'cat-nao-alcoolicas',
+      'cat-refrigerantes',
+      'cat-sucos',
+      'cat-drinks',
+      'cat-bebidas',
+      'cat-combos-bebidas',
+    ]);
     if (prod.categoriaId && drinkCats.has(prod.categoriaId)) return false;
     const catName = (prod.categoriaId ? catsMap.get(prod.categoriaId) || '' : '').toLowerCase();
-    if (/\b(bebida|bebidas|cerveja|cervejas|refrigerante|refrigerantes|suco|sucos|drink|drinks|vinho|vinhos)\b/.test(catName)) {
+    if (/\b(bebida|bebidas|cerveja|cervejas|chopp|long neck|refrigerante|refrigerantes|suco|sucos|drink|drinks|vinho|vinhos|alcoólicas|artesanais)\b/.test(catName)) {
       return false;
     }
     return true;
@@ -189,7 +202,21 @@ export function CardapioPage({ onOpenDigitalMenu }: { onOpenDigitalMenu?: () => 
             onClick={() => {
               const defaultFoodCat =
                 categorias.find(
-                  (c) => !['cat-cervejas', 'cat-refrigerantes', 'cat-sucos', 'cat-drinks', 'cat-bebidas'].includes(c.id)
+                  (c) =>
+                    ![
+                      'cat-cervejas',
+                      'cat-cervejas-600',
+                      'cat-chopp',
+                      'cat-long-neck',
+                      'cat-especiais-bebidas',
+                      'cat-artesanais',
+                      'cat-nao-alcoolicas',
+                      'cat-refrigerantes',
+                      'cat-sucos',
+                      'cat-drinks',
+                      'cat-bebidas',
+                      'cat-combos-bebidas',
+                    ].includes(c.id)
                 ) || categorias[0];
               const defaultKitchenSetor =
                 setores.find((s) => s.id === 'setor-cozinha') ||

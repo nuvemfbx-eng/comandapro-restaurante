@@ -2051,10 +2051,17 @@ app.post('/api/cardapio-digital/organizar', requireAuth, requirePerm('cardapio_g
 
 const DRINK_CATEGORY_IDS = new Set([
   'cat-cervejas',
+  'cat-cervejas-600',
+  'cat-chopp',
+  'cat-long-neck',
+  'cat-especiais-bebidas',
+  'cat-artesanais',
+  'cat-nao-alcoolicas',
   'cat-refrigerantes',
   'cat-sucos',
   'cat-drinks',
   'cat-bebidas',
+  'cat-combos-bebidas',
 ]);
 
 async function isFoodProduct(dbRef, setorId, categoriaId) {
@@ -2067,7 +2074,7 @@ async function isFoodProduct(dbRef, setorId, categoriaId) {
   const setorCodigo = String(setorSnap?.exists ? setorSnap.data().codigo || '' : '').toUpperCase();
   const catNome = String(catSnap?.exists ? catSnap.data().nome || '' : '').toLowerCase();
   if (setorCodigo === 'BAR' || setorCodigo === 'CAIXA') return false;
-  if (/\b(bebida|bebidas|cerveja|cervejas|refrigerante|refrigerantes|suco|sucos|drink|drinks|vinho|vinhos)\b/.test(catNome)) {
+  if (/\b(bebida|bebidas|cerveja|cervejas|chopp|long neck|refrigerante|refrigerantes|suco|sucos|drink|drinks|vinho|vinhos|alcoólicas|artesanais)\b/.test(catNome)) {
     return false;
   }
   return true;
@@ -4325,4 +4332,13 @@ const HOST = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';
 
 app.listen(PORT, HOST, () => {
   console.log(`ComandaPro server listening on http://localhost:${PORT}`);
+  if (process.env.K_SERVICE) {
+    db.collection('estabelecimentos')
+      .doc('principal')
+      .get()
+      .then((snap) => {
+        if (snap.exists) return syncCatalogUpgrades(db);
+      })
+      .catch((err) => console.error('Startup catalog sync error:', err.message));
+  }
 });
