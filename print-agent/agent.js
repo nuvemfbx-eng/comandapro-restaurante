@@ -148,6 +148,113 @@ export async function scanLocalNetworkPrinters(ports = [9100]) {
   };
 }
 
+function runExecFile(cmd, args, options = {}) {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { timeout: 8000, ...options }, (err, stdout, stderr) => {
+      if (err) return reject(new Error(stderr?.trim() || err.message));
+      resolve(stdout || '');
+    });
+  });
+}
+
+/**
+ * Descobre impressoras instaladas no computador (Windows Spooler, macOS/Linux CUPS e portas /dev/usb/lp*).
+ */
+export async function discoverLocalUsbAndSpoolerPrinters() {
+  const results = [];
+  const seen = new Set();
+  const add = (item) => {
+    const key = `${item.kind}:${item.devicePath}`;
+    if (!item.devicePath || seen.has(key)) return;
+    seen.add(key);
+    results.push(item);
+  };
+
+  if (process.platform === 'win32') {
+    try {
+      const out = await runExecFile('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        'Get-Printer | Select-Object Name,DriverName,PortName,Default | ConvertTo-Json -Compress',
+      ]);
+      const raw = JSON.parse(out.trim() || '[]');
+      const arr = Array.isArray(raw) ? raw : raw ? [raw] : [];
+      for (const p of arr) {
+        if (!p?.Name) continue;
+        add({
+          name: String(p.Name),
+          devicePath: String(p.Name),
+          driverName: String(p.DriverName || ''),
+          portName: String(p.PortName || ''),
+          platform: 'windows',
+          isDefault: Boolean(p.Default),
+          kind: 'spooler',
+        });
+      }
+    } catch {
+      // Fallback caso Get-Printer esteja indisponível
+    }
+    return results;
+  }
+
+  // Linux / macOS: portas diretas USB (/dev/usb/lp*, /dev/ttyUSB*, /dev/ttyACM*)
+  if (process.platform === 'linux') {
+    for (const dir of ['/dev/usb', '/dev']) {
+      try {
+        const entries = fs.readdirSync(dir);
+        for (const entry of entries) {
+          if (
+            (dir === '/dev/usb' && entry.startsWith('lp')) ||
+            (dir === '/dev' && (entry.startsWith('usb/lp') || entry.startsWith('ttyUSB') || entry.startsWith('ttyACM')))
+          ) {
+            const full = `${dir}/${entry}`;
+            add({
+              name: `Porta USB (${full})`,
+              devicePath: full,
+              driverName: 'USB Raw ESC/POS',
+              portName: full,
+              platform: 'linux',
+              isDefault: false,
+              kind: 'usb_dev',
+            });
+          }
+        }
+      } catch {
+        // Ignora diretório inexistente
+      }
+    }
+  }
+
+  // Linux / macOS: filas do Spooler CUPS (`lpstat -p -d`)
+  try {
+    const out = await runExecFile('lpstat', ['-p', '-d']);
+    let defaultQueue = '';
+    const defMatch = out.match(/system default destination:\s*(\S+)|destino padrão do sistema:\s*(\S+)/i);
+    if (defMatch) defaultQueue = defMatch[1] || defMatch[2] || '';
+
+    for (const line of out.split(/\r?\n/)) {
+      const m = line.match(/^(?:printer|impressora)\s+(\S+)/i);
+      if (m && m[1]) {
+        const queueName = m[1];
+        add({
+          name: queueName,
+          devicePath: queueName,
+          driverName: process.platform === 'darwin' ? 'macOS CUPS' : 'Linux CUPS',
+          portName: 'Spooler',
+          platform: process.platform,
+          isDefault: queueName === defaultQueue,
+          kind: 'spooler',
+        });
+      }
+    }
+  } catch {
+    // CUPS não instalado ou sem impressoras
+  }
+
+  return results;
+}
+
 function sendTcpEscPos(ip, porta, buffer, timeoutMs = TCP_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
     const socket = new net.Socket();
@@ -184,9 +291,73 @@ function sendTcpEscPos(ip, porta, buffer, timeoutMs = TCP_TIMEOUT_MS) {
   });
 }
 
+function sendWindowsRawSpooler(printerName, buffer) {
+  const psScript = `
+$code = @"
+using System;
+using System.Runtime.InteropServices;
+public class RawPrinter {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  public class DOCINFOA {
+    [MarshalAs(UnmanagedType.LPWStr)] public string pDocName;
+    [MarshalAs(UnmanagedType.LPWStr)] public string pOutputFile;
+    [MarshalAs(UnmanagedType.LPWStr)] public string pDataType;
+  }
+  [DllImport("winspool.Drv", EntryPoint = "OpenPrinterW", SetLastError = true, CharSet = CharSet.Unicode)]
+  public static extern bool OpenPrinter(string szPrinter, out IntPtr hPrinter, IntPtr pd);
+  [DllImport("winspool.Drv", EntryPoint = "ClosePrinter", SetLastError = true)]
+  public static extern bool ClosePrinter(IntPtr hPrinter);
+  [DllImport("winspool.Drv", EntryPoint = "StartDocPrinterW", SetLastError = true, CharSet = CharSet.Unicode)]
+  public static extern bool StartDocPrinter(IntPtr hPrinter, Int32 level, [In, MarshalAs(UnmanagedType.LPStruct)] DOCINFOA di);
+  [DllImport("winspool.Drv", EntryPoint = "EndDocPrinter", SetLastError = true)]
+  public static extern bool EndDocPrinter(IntPtr hPrinter);
+  [DllImport("winspool.Drv", EntryPoint = "StartPagePrinter", SetLastError = true)]
+  public static extern bool StartPagePrinter(IntPtr hPrinter);
+  [DllImport("winspool.Drv", EntryPoint = "EndPagePrinter", SetLastError = true)]
+  public static extern bool EndPagePrinter(IntPtr hPrinter);
+  [DllImport("winspool.Drv", EntryPoint = "WritePrinter", SetLastError = true)]
+  public static extern bool WritePrinter(IntPtr hPrinter, IntPtr pBytes, Int32 dwCount, out Int32 dwWritten);
+  public static void SendBytes(string printer, byte[] bytes) {
+    IntPtr hPrinter;
+    if (!OpenPrinter(printer, out hPrinter, IntPtr.Zero)) throw new Exception("Nao foi possivel abrir a impressora: " + printer);
+    var di = new DOCINFOA { pDocName = "ComandaPro ESC/POS", pDataType = "RAW" };
+    if (!StartDocPrinter(hPrinter, 1, di)) { ClosePrinter(hPrinter); throw new Exception("StartDocPrinter falhou"); }
+    StartPagePrinter(hPrinter);
+    IntPtr pUnmanagedBytes = Marshal.AllocCoTaskMem(bytes.Length);
+    Marshal.Copy(bytes, 0, pUnmanagedBytes, bytes.Length);
+    Int32 written;
+    bool ok = WritePrinter(hPrinter, pUnmanagedBytes, bytes.Length, out written);
+    Marshal.FreeCoTaskMem(pUnmanagedBytes);
+    EndPagePrinter(hPrinter);
+    EndDocPrinter(hPrinter);
+    ClosePrinter(hPrinter);
+    if (!ok) throw new Exception("WritePrinter falhou");
+  }
+}
+"@
+Add-Type -TypeDefinition $code -Language CSharp
+$bytes = [Convert]::FromBase64String($env:COMANDAPRO_RAW_B64)
+[RawPrinter]::SendBytes($env:COMANDAPRO_PRINTER_NAME, $bytes)
+`;
+  return runExecFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript], {
+    env: {
+      ...process.env,
+      COMANDAPRO_PRINTER_NAME: printerName,
+      COMANDAPRO_RAW_B64: buffer.toString('base64'),
+    },
+  });
+}
+
 function sendUsbEscPos(usbDevice, buffer) {
   return new Promise((resolve, reject) => {
     if (!usbDevice) return reject(new Error('Dispositivo USB não configurado.'));
+    if (usbDevice.startsWith('webusb:') || usbDevice.startsWith('serial:')) {
+      return reject(new Error('Impressora configurada para impressão direta pelo navegador (WebUSB).'));
+    }
+    if (process.platform === 'win32') {
+      sendWindowsRawSpooler(usbDevice, buffer).then(resolve).catch(reject);
+      return;
+    }
     if (usbDevice.startsWith('/dev/')) {
       fs.writeFile(usbDevice, buffer, (err) => (err ? reject(err) : resolve()));
       return;
@@ -223,14 +394,24 @@ async function dispatchToPrinter(printer, escposBuffer) {
 }
 
 if (CLI_SCAN_ONLY) {
-  console.log('[PrintAgent] Varrendo rede local / Wi-Fi em busca de impressoras térmicas (porta 9100)...');
-  const { subnetsScanned, discoveredPrinters } = await scanLocalNetworkPrinters([9100]);
+  console.log('[PrintAgent] Varrendo rede local / Wi-Fi e impressoras USB instaladas...');
+  const [{ subnetsScanned, discoveredPrinters }, usbPrinters] = await Promise.all([
+    scanLocalNetworkPrinters([9100]),
+    discoverLocalUsbAndSpoolerPrinters(),
+  ]);
   console.log(`[PrintAgent] Sub-redes verificadas: ${subnetsScanned.join(', ') || 'nenhuma sub-rede privada detectada'}`);
   if (discoveredPrinters.length === 0) {
-    console.log('[PrintAgent] Nenhuma impressora respondendo na porta 9100 encontrada.');
+    console.log('[PrintAgent] Nenhuma impressora de rede respondendo na porta 9100 encontrada.');
   } else {
     for (const p of discoveredPrinters) {
-      console.log(`  -> ${p.ip}:${p.porta} ${p.hostname ? `(${p.hostname})` : ''} [${p.interfaceRede}, ${p.latenciaMs}ms]`);
+      console.log(`  -> [REDE] ${p.ip}:${p.porta} ${p.hostname ? `(${p.hostname})` : ''} [${p.interfaceRede}, ${p.latenciaMs}ms]`);
+    }
+  }
+  if (usbPrinters.length === 0) {
+    console.log('[PrintAgent] Nenhuma impressora USB / Spooler local encontrada.');
+  } else {
+    for (const u of usbPrinters) {
+      console.log(`  -> [USB/PC] ${u.name} (${u.devicePath})${u.isDefault ? ' [Padrão]' : ''}`);
     }
   }
   process.exit(0);
@@ -238,23 +419,31 @@ if (CLI_SCAN_ONLY) {
 
 if (!AGENT_TOKEN) {
   console.error('[PrintAgent] ERRO: Defina a variável COMANDAPRO_PRINT_TOKEN (disponível em Configurações -> Impressoras).');
-  console.error('[PrintAgent] Dica: Para apenas buscar IPs de impressoras Wi-Fi/Rede na sub-rede local, execute: node agent.js --scan');
+  console.error('[PrintAgent] Dica: Para apenas buscar IPs e impressoras USB locais, execute: node agent.js --scan');
   process.exit(1);
 }
 
 const processedJobIds = new Set();
 let cachedPrinters = [];
+let cachedUsbPrinters = [];
 let scanInProgress = false;
 
 async function runNetworkDiscoveryAndReport() {
   if (scanInProgress) return;
   scanInProgress = true;
   try {
-    console.log('[PrintAgent] Iniciando busca de impressoras Wi-Fi / Rede Local solicitada pelo painel...');
-    const result = await scanLocalNetworkPrinters([9100]);
-    await api('/api/print-agent/report-scan', result);
+    console.log('[PrintAgent] Iniciando busca de impressoras Wi-Fi, Rede Local e USB solicitada pelo painel...');
+    const [netResult, usbPrinters] = await Promise.all([
+      scanLocalNetworkPrinters([9100]),
+      discoverLocalUsbAndSpoolerPrinters(),
+    ]);
+    cachedUsbPrinters = usbPrinters;
+    await api('/api/print-agent/report-scan', {
+      ...netResult,
+      discoveredUsbPrinters: usbPrinters,
+    });
     console.log(
-      `[PrintAgent] Busca concluída: ${result.discoveredPrinters.length} impressora(s) encontrada(s) em ${result.subnetsScanned.join(', ') || 'LAN'}.`
+      `[PrintAgent] Busca concluída: ${netResult.discoveredPrinters.length} de rede e ${usbPrinters.length} USB/Spooler.`
     );
   } catch (err) {
     console.warn('[PrintAgent] Falha ao reportar busca de rede:', err.message);
@@ -265,10 +454,20 @@ async function runNetworkDiscoveryAndReport() {
 
 async function runHeartbeat() {
   try {
+    cachedUsbPrinters = await discoverLocalUsbAndSpoolerPrinters();
+    const usbNames = new Set(cachedUsbPrinters.map((u) => u.devicePath));
     const statusMap = {};
     for (const p of cachedPrinters) {
-      if (p.conexao === 'usb') {
-        statusMap[p.id] = Boolean(p.usbDevice && (p.usbDevice.startsWith('/dev/') ? fs.existsSync(p.usbDevice) : true));
+      if (p.conexao === 'navegador') {
+        statusMap[p.id] = Boolean(p.ativa);
+      } else if (p.conexao === 'usb') {
+        if (p.usbDevice?.startsWith('webusb:') || p.usbDevice?.startsWith('serial:')) {
+          statusMap[p.id] = true;
+        } else if (p.usbDevice?.startsWith('/dev/')) {
+          statusMap[p.id] = fs.existsSync(p.usbDevice);
+        } else {
+          statusMap[p.id] = Boolean(p.usbDevice && (usbNames.size === 0 || usbNames.has(p.usbDevice)));
+        }
       } else if (p.ip) {
         const probeTimeout = p.conexao === 'wifi' ? 3200 : 2000;
         const probe = await checkTcpPrinter(p.ip, p.porta || 9100, probeTimeout);
@@ -277,7 +476,10 @@ async function runHeartbeat() {
         statusMap[p.id] = false;
       }
     }
-    const resp = await api('/api/print-agent/heartbeat', { impressorasStatus: statusMap });
+    const resp = await api('/api/print-agent/heartbeat', {
+      impressorasStatus: statusMap,
+      discoveredUsbPrinters: cachedUsbPrinters,
+    });
     cachedPrinters = resp.impressoras || [];
     if (resp.scanRequested) {
       runNetworkDiscoveryAndReport();

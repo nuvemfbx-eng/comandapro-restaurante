@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   LayoutDashboard,
   Smartphone,
@@ -31,6 +31,11 @@ import {
 } from 'lucide-react';
 import { useRestaurant } from '../context/RestaurantContext';
 import { apiRequest } from '../lib/api';
+import {
+  getBrowserAutoPrintEnabled,
+  printReceiptViaBrowserDialog,
+  sendEscPosViaWebUSB,
+} from '../lib/browserPrint';
 import { CARGO_LABELS, PermissaoKey } from '../types/domain';
 
 export type NavTab =
@@ -82,11 +87,78 @@ export function AppShell({ activeTab, onSelectTab, children }: AppShellProps) {
     audioUnlocked,
     enableAndTestAlerts,
     itensPedido,
+    impressoras,
     filasImpressao,
     solicitacoesMesa,
   } = useRestaurant();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [browserAutoPrint, setBrowserAutoPrint] = useState<boolean>(() => getBrowserAutoPrintEnabled());
+  const browserPrintedJobsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const syncFlag = () => setBrowserAutoPrint(getBrowserAutoPrintEnabled());
+    window.addEventListener('comandapro:autoprint-changed', syncFlag);
+    window.addEventListener('storage', syncFlag);
+    return () => {
+      window.removeEventListener('comandapro:autoprint-changed', syncFlag);
+      window.removeEventListener('storage', syncFlag);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!browserAutoPrint) return;
+    if (!can('impressoras_gerenciar') && !can('caixa_operar')) return;
+
+    const pending = filasImpressao.filter(
+      (j) => (j.status === 'aguardando' || j.status === 'reenvio_solicitado') && j.impressoraId
+    );
+    if (pending.length === 0) return;
+
+    const printerMap = new Map(impressoras.map((p) => [p.id, p]));
+    let cancelled = false;
+
+    (async () => {
+      for (const job of pending) {
+        if (cancelled) break;
+        const jobToken = `${job.id}:${job.tentativas}:${job.status}`;
+        if (browserPrintedJobsRef.current.has(jobToken)) continue;
+        const printer = job.impressoraId ? printerMap.get(job.impressoraId) : undefined;
+        if (!printer || printer.ativa === false) continue;
+
+        const isWebUsb = printer.conexao === 'usb' && String(printer.usbDevice || '').startsWith('webusb:');
+        const isBrowserMode = printer.conexao === 'navegador';
+        if (!isWebUsb && !isBrowserMode) continue;
+
+        browserPrintedJobsRef.current.add(jobToken);
+        try {
+          if (isWebUsb) {
+            await sendEscPosViaWebUSB(printer, job.escposBase64);
+          } else {
+            await printReceiptViaBrowserDialog(
+              job.textoCupom,
+              `${printer.nome} - Pedido ${job.pedidoNumero || job.tipoJob}`,
+              printer.larguraMm || 80
+            );
+          }
+          await apiRequest(`/api/filas-impressao/${job.id}/confirmar-navegador`, {
+            method: 'POST',
+            body: { impressoraUtilizadaNome: printer.nome },
+          });
+        } catch (err) {
+          notify(
+            'warning',
+            `Impressão pendente (${printer.nome})`,
+            err instanceof Error ? err.message : String(err)
+          );
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [browserAutoPrint, filasImpressao, impressoras, can, notify]);
 
   const readyCount = itensPedido.filter((i) => i.statusPreparo === 'pronto').length;
   const cozinhaQueueCount = itensPedido.filter(

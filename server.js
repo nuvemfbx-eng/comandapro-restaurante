@@ -2984,6 +2984,7 @@ app.post('/api/itens-pedido/:id/cancelar', requireAuth, requirePerm('pedido_canc
 function normalizeConexaoImpressora(conexao) {
   if (conexao === 'wifi') return 'wifi';
   if (conexao === 'usb') return 'usb';
+  if (conexao === 'navegador') return 'navegador';
   return 'rede';
 }
 
@@ -2991,6 +2992,18 @@ function isValidPrinterHost(host) {
   const clean = String(host || '').trim();
   if (!clean || clean.length > 120) return false;
   return /^[a-zA-Z0-9._-]+$/.test(clean);
+}
+
+function sanitizeDiscoveredUsbPrinters(list) {
+  return (Array.isArray(list) ? list : []).slice(0, 64).map((p) => ({
+    name: String(p.name || p.devicePath || '').trim().slice(0, 120),
+    devicePath: String(p.devicePath || p.name || '').trim().slice(0, 160),
+    driverName: String(p.driverName || '').trim().slice(0, 120),
+    portName: String(p.portName || '').trim().slice(0, 120),
+    platform: String(p.platform || '').trim().slice(0, 32),
+    isDefault: Boolean(p.isDefault),
+    kind: p.kind === 'usb_dev' ? 'usb_dev' : 'spooler',
+  })).filter((p) => p.devicePath);
 }
 
 app.post('/api/impressoras', requireAuth, requirePerm('impressoras_gerenciar'), async (req, res) => {
@@ -3007,6 +3020,10 @@ app.post('/api/impressoras', requireAuth, requirePerm('impressoras_gerenciar'), 
       ipFixo = true,
       timeoutMs,
       usbDevice = '',
+      usbLabel = '',
+      usbVendorId = null,
+      usbProductId = null,
+      usbSerialNumber = '',
       impressoraReservaId = null,
       vias = 1,
       ativa = true,
@@ -3019,6 +3036,7 @@ app.post('/api/impressoras', requireAuth, requirePerm('impressoras_gerenciar'), 
     const tipoConexao = normalizeConexaoImpressora(conexao);
     const cleanIp = String(ip || '').trim();
     const cleanUsb = String(usbDevice || '').trim();
+    const cleanUsbLabel = String(usbLabel || '').trim().slice(0, 120);
     const numPorta = Number(porta) || 9100;
 
     if (tipoConexao === 'wifi' || tipoConexao === 'rede') {
@@ -3030,8 +3048,8 @@ app.post('/api/impressoras', requireAuth, requirePerm('impressoras_gerenciar'), 
       if (numPorta < 1 || numPorta > 65535) {
         return res.status(400).json({ error: 'A porta TCP deve estar entre 1 e 65535 (padrão ESC/POS: 9100).' });
       }
-    } else if (!cleanUsb) {
-      return res.status(400).json({ error: 'Informe o caminho ou nome da fila para a impressora USB local.' });
+    } else if (tipoConexao === 'usb' && !cleanUsb) {
+      return res.status(400).json({ error: 'Selecione uma impressora USB disponível ou informe a porta/fila USB.' });
     }
 
     const setorSnap = await db.collection('setores').doc(setorId).get();
@@ -3047,21 +3065,32 @@ app.post('/api/impressoras', requireAuth, requirePerm('impressoras_gerenciar'), 
       modelo: String(modelo || '').trim().slice(0, 80),
       larguraMm: Number(larguraMm) === 58 ? 58 : 80,
       conexao: tipoConexao,
-      ip: cleanIp,
+      ip: tipoConexao === 'wifi' || tipoConexao === 'rede' ? cleanIp : '',
       porta: numPorta,
       wifiSsid: tipoConexao === 'wifi' ? String(wifiSsid || '').trim().slice(0, 64) : '',
       ipFixo: Boolean(ipFixo),
       timeoutMs: Math.min(20000, Math.max(1500, Number(timeoutMs) || defaultTimeout)),
-      usbDevice: cleanUsb,
+      usbDevice: tipoConexao === 'usb' ? cleanUsb : '',
+      usbLabel: cleanUsbLabel,
+      usbVendorId: Number.isFinite(Number(usbVendorId)) && usbVendorId !== null ? Number(usbVendorId) : null,
+      usbProductId: Number.isFinite(Number(usbProductId)) && usbProductId !== null ? Number(usbProductId) : null,
+      usbSerialNumber: String(usbSerialNumber || '').trim().slice(0, 80),
       impressoraReservaId: impressoraReservaId || null,
       ativa: Boolean(ativa),
-      online: false,
+      online: tipoConexao === 'navegador' || cleanUsb.startsWith('webusb:'),
       ultimoHeartbeat: null,
       vias: Math.max(1, Math.min(5, Number(vias) || 1)),
       estabelecimentoId: DEFAULT_ESTAB_ID,
     };
     await ref.set(payload);
-    const conexaoLabel = tipoConexao === 'wifi' ? `Wi-Fi ${payload.wifiSsid ? `(${payload.wifiSsid}) ` : ''}${payload.ip}:${payload.porta}` : tipoConexao === 'rede' ? `Rede LAN ${payload.ip}:${payload.porta}` : `USB ${payload.usbDevice}`;
+    const conexaoLabel =
+      tipoConexao === 'wifi'
+        ? `Wi-Fi ${payload.wifiSsid ? `(${payload.wifiSsid}) ` : ''}${payload.ip}:${payload.porta}`
+        : tipoConexao === 'rede'
+        ? `Rede LAN ${payload.ip}:${payload.porta}`
+        : tipoConexao === 'navegador'
+        ? `PC / Navegador (${payload.usbLabel || 'Driver do Sistema'})`
+        : `USB ${payload.usbLabel || payload.usbDevice}`;
     await writeAudit(
       req.staffUser,
       'CRIAR_IMPRESSORA',
@@ -3095,6 +3124,10 @@ app.patch('/api/impressoras/:id', requireAuth, requirePerm('impressoras_gerencia
       'ipFixo',
       'timeoutMs',
       'usbDevice',
+      'usbLabel',
+      'usbVendorId',
+      'usbProductId',
+      'usbSerialNumber',
       'impressoraReservaId',
       'ativa',
       'vias',
@@ -3112,6 +3145,20 @@ app.patch('/api/impressoras/:id', requireAuth, requirePerm('impressoras_gerencia
     if (updates.wifiSsid !== undefined) updates.wifiSsid = String(updates.wifiSsid || '').trim().slice(0, 64);
     if (updates.ipFixo !== undefined) updates.ipFixo = Boolean(updates.ipFixo);
     if (updates.usbDevice !== undefined) updates.usbDevice = String(updates.usbDevice || '').trim();
+    if (updates.usbLabel !== undefined) updates.usbLabel = String(updates.usbLabel || '').trim().slice(0, 120);
+    if (updates.usbSerialNumber !== undefined) updates.usbSerialNumber = String(updates.usbSerialNumber || '').trim().slice(0, 80);
+    if (updates.usbVendorId !== undefined) {
+      updates.usbVendorId =
+        Number.isFinite(Number(updates.usbVendorId)) && updates.usbVendorId !== null
+          ? Number(updates.usbVendorId)
+          : null;
+    }
+    if (updates.usbProductId !== undefined) {
+      updates.usbProductId =
+        Number.isFinite(Number(updates.usbProductId)) && updates.usbProductId !== null
+          ? Number(updates.usbProductId)
+          : null;
+    }
     if (updates.ativa !== undefined) updates.ativa = Boolean(updates.ativa);
     if (updates.vias !== undefined) updates.vias = Math.max(1, Math.min(5, Number(updates.vias) || 1));
 
@@ -3129,8 +3176,12 @@ app.patch('/api/impressoras/:id', requireAuth, requirePerm('impressoras_gerencia
       if (effectivePorta < 1 || effectivePorta > 65535) {
         return res.status(400).json({ error: 'A porta TCP deve estar entre 1 e 65535.' });
       }
-    } else if (!effectiveUsb) {
-      return res.status(400).json({ error: 'Informe a porta ou fila da impressora USB local.' });
+    } else if (effectiveConexao === 'usb' && !effectiveUsb) {
+      return res.status(400).json({ error: 'Selecione uma impressora USB disponível ou informe a porta/fila USB.' });
+    }
+
+    if (effectiveConexao === 'navegador' || (effectiveConexao === 'usb' && String(effectiveUsb || '').startsWith('webusb:'))) {
+      updates.online = true;
     }
 
     if (updates.timeoutMs !== undefined) {
@@ -3159,7 +3210,7 @@ app.patch('/api/impressoras/:id', requireAuth, requirePerm('impressoras_gerencia
   }
 });
 
-// Solicitar varredura de impressoras Wi-Fi e Rede Local ao Agente Local
+// Solicitar varredura de impressoras Wi-Fi, Rede Local e USB ao Agente Local
 app.post('/api/impressoras/descobrir-rede', requireAuth, requirePerm('impressoras_gerenciar'), async (req, res) => {
   try {
     const printCfgRef = db.collection('estabelecimentos').doc(DEFAULT_ESTAB_ID).collection('meta').doc('print_config');
@@ -3177,7 +3228,7 @@ app.post('/api/impressoras/descobrir-rede', requireAuth, requirePerm('impressora
       'BUSCAR_IMPRESSORAS_REDE',
       'impressoras',
       DEFAULT_ESTAB_ID,
-      'Solicitou varredura de impressoras térmicas Wi-Fi e Rede Local (porta 9100)'
+      'Solicitou varredura de impressoras térmicas Wi-Fi, Rede Local e USB'
     );
     return res.json({ ok: true, scanRequested: true, scanRequestedAt: ts });
   } catch (err) {
@@ -3185,7 +3236,7 @@ app.post('/api/impressoras/descobrir-rede', requireAuth, requirePerm('impressora
   }
 });
 
-// Consultar impressoras Wi-Fi / Rede descobertas pelo Agente Local
+// Consultar impressoras Wi-Fi / Rede / USB descobertas pelo Agente Local
 app.get('/api/impressoras/descobertas', requireAuth, requirePerm('impressoras_gerenciar'), async (_req, res) => {
   try {
     const printCfgSnap = await db
@@ -3202,6 +3253,7 @@ app.get('/api/impressoras/descobertas', requireAuth, requirePerm('impressoras_ge
       agentLastSeenAt: cfg.agentLastSeenAt || null,
       subnetsScanned: Array.isArray(cfg.subnetsScanned) ? cfg.subnetsScanned : [],
       discoveredPrinters: Array.isArray(cfg.discoveredPrinters) ? cfg.discoveredPrinters : [],
+      discoveredUsbPrinters: Array.isArray(cfg.discoveredUsbPrinters) ? cfg.discoveredUsbPrinters : [],
     });
   } catch (err) {
     return res.status(500).json({ error: err.message });
@@ -3287,10 +3339,42 @@ app.post('/api/filas-impressao/:id/reenviar', requireAuth, requirePerm('impressa
   }
 });
 
+// Confirmar impressão realizada diretamente pelo navegador (PC / Windows / Mac / WebUSB)
+app.post('/api/filas-impressao/:id/confirmar-navegador', requireAuth, async (req, res) => {
+  try {
+    const allowed =
+      hasPermission(req.staffUser, 'impressoras_gerenciar') ||
+      hasPermission(req.staffUser, 'caixa_operar') ||
+      hasPermission(req.staffUser, 'garcom_lancar_pedido');
+    if (!allowed) {
+      return res.status(403).json({ error: 'Sem permissão para confirmar impressão no navegador.' });
+    }
+    const jobRef = db.collection('filas_impressao').doc(req.params.id);
+    const snap = await jobRef.get();
+    if (!snap.exists) return res.status(404).json({ error: 'Trabalho de impressão não encontrado.' });
+
+    const { impressoraUtilizadaNome } = req.body || {};
+    const ts = nowIso();
+    const updates = {
+      status: 'impresso',
+      impressoEm: ts,
+      ultimoErro: null,
+      tentativas: Number(snap.data().tentativas || 0) + 1,
+    };
+    if (impressoraUtilizadaNome) {
+      updates.impressoraNome = String(impressoraUtilizadaNome).trim().slice(0, 120);
+    }
+    await jobRef.update(updates);
+    return res.json({ ok: true, id: jobRef.id, ...snap.data(), ...updates });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
 // ---- Endpoints do Agente Local de Impressão (print-agent/agent.js) ----
 app.post('/api/print-agent/heartbeat', requirePrintAgent, async (req, res) => {
   try {
-    const { impressorasStatus = {} } = req.body || {};
+    const { impressorasStatus = {}, discoveredUsbPrinters } = req.body || {};
     const printCfgRef = db.collection('estabelecimentos').doc(DEFAULT_ESTAB_ID).collection('meta').doc('print_config');
     const [impSnap, printCfgSnap] = await Promise.all([db.collection('impressoras').get(), printCfgRef.get()]);
     const ts = nowIso();
@@ -3304,7 +3388,11 @@ app.post('/api/print-agent/heartbeat', requirePrintAgent, async (req, res) => {
         batch.update(d.ref, { online: impressorasStatus[d.id], ultimoHeartbeat: ts });
       }
     }
-    batch.set(printCfgRef, { agentLastSeenAt: ts }, { merge: true });
+    const cfgUpdates = { agentLastSeenAt: ts };
+    if (Array.isArray(discoveredUsbPrinters)) {
+      cfgUpdates.discoveredUsbPrinters = sanitizeDiscoveredUsbPrinters(discoveredUsbPrinters);
+    }
+    batch.set(printCfgRef, cfgUpdates, { merge: true });
     await batch.commit();
     const scanRequested = Boolean(printCfgSnap.exists && printCfgSnap.data()?.scanRequested);
     return res.json({ ok: true, timestamp: ts, scanRequested, impressoras: list });
@@ -3315,7 +3403,7 @@ app.post('/api/print-agent/heartbeat', requirePrintAgent, async (req, res) => {
 
 app.post('/api/print-agent/report-scan', requirePrintAgent, async (req, res) => {
   try {
-    const { discoveredPrinters = [], subnetsScanned = [] } = req.body || {};
+    const { discoveredPrinters = [], discoveredUsbPrinters = [], subnetsScanned = [] } = req.body || {};
     const cleanList = (Array.isArray(discoveredPrinters) ? discoveredPrinters : []).slice(0, 64).map((p) => ({
       ip: String(p.ip || '').trim().slice(0, 120),
       porta: Number(p.porta) || 9100,
@@ -3323,6 +3411,7 @@ app.post('/api/print-agent/report-scan', requirePrintAgent, async (req, res) => 
       latenciaMs: Number(p.latenciaMs) || 0,
       interfaceRede: String(p.interfaceRede || '').trim().slice(0, 60),
     }));
+    const cleanUsbList = sanitizeDiscoveredUsbPrinters(discoveredUsbPrinters);
     const cleanSubnets = (Array.isArray(subnetsScanned) ? subnetsScanned : [])
       .slice(0, 12)
       .map((s) => String(s || '').trim().slice(0, 40));
@@ -3332,6 +3421,7 @@ app.post('/api/print-agent/report-scan', requirePrintAgent, async (req, res) => 
     await printCfgRef.set(
       {
         discoveredPrinters: cleanList,
+        discoveredUsbPrinters: cleanUsbList,
         subnetsScanned: cleanSubnets,
         lastScanAt: ts,
         agentLastSeenAt: ts,
@@ -3339,7 +3429,7 @@ app.post('/api/print-agent/report-scan', requirePrintAgent, async (req, res) => 
       },
       { merge: true }
     );
-    return res.json({ ok: true, count: cleanList.length, timestamp: ts });
+    return res.json({ ok: true, count: cleanList.length, usbCount: cleanUsbList.length, timestamp: ts });
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }
@@ -3379,6 +3469,10 @@ app.post('/api/print-agent/claim', requirePrintAgent, async (req, res) => {
         const impSnap = await tx.get(db.collection('impressoras').doc(cur.impressoraId));
         if (!impSnap.exists) return null;
         const imp = { id: impSnap.id, ...impSnap.data() };
+        const usbDev = String(imp.usbDevice || '');
+        if (imp.conexao === 'navegador' || usbDev.startsWith('webusb:') || usbDev.startsWith('serial:')) {
+          return null;
+        }
 
         let reserva = null;
         if (imp.impressoraReservaId) {

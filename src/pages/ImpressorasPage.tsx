@@ -16,9 +16,22 @@ import {
   Search,
   Info,
   X,
+  Monitor,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { useRestaurant } from '../context/RestaurantContext';
 import { apiRequest } from '../lib/api';
+import {
+  getAuthorizedWebUsbDevices,
+  getBrowserAutoPrintEnabled,
+  isWebUsbSupported,
+  pickUsbPrinterWithWebUSB,
+  printReceiptViaBrowserDialog,
+  sendEscPosViaWebUSB,
+  setBrowserAutoPrintEnabled,
+  WebUsbSelection,
+} from '../lib/browserPrint';
 import {
   FilaImpressao,
   Impressora,
@@ -34,6 +47,16 @@ interface DiscoveredPrinter {
   interfaceRede?: string;
 }
 
+interface DiscoveredUsbPrinter {
+  name: string;
+  devicePath: string;
+  driverName?: string;
+  portName?: string;
+  platform?: string;
+  isDefault?: boolean;
+  kind?: 'spooler' | 'usb_dev';
+}
+
 interface DiscoveryState {
   scanRequested: boolean;
   scanRequestedAt: string | null;
@@ -41,6 +64,7 @@ interface DiscoveryState {
   agentLastSeenAt: string | null;
   subnetsScanned: string[];
   discoveredPrinters: DiscoveredPrinter[];
+  discoveredUsbPrinters: DiscoveredUsbPrinter[];
 }
 
 const MODEL_PRESETS = [
@@ -62,6 +86,9 @@ export function ImpressorasPage() {
 
   const [agentToken, setAgentToken] = useState<string>('');
   const [showDiscoveryPanel, setShowDiscoveryPanel] = useState(false);
+  const [showManualUsbInput, setShowManualUsbInput] = useState(false);
+  const [authorizedUsbDevices, setAuthorizedUsbDevices] = useState<WebUsbSelection[]>([]);
+  const [browserAutoPrint, setBrowserAutoPrint] = useState<boolean>(() => getBrowserAutoPrintEnabled());
   const [discovery, setDiscovery] = useState<DiscoveryState>({
     scanRequested: false,
     scanRequestedAt: null,
@@ -69,25 +96,36 @@ export function ImpressorasPage() {
     agentLastSeenAt: null,
     subnetsScanned: [],
     discoveredPrinters: [],
+    discoveredUsbPrinters: [],
   });
+
+  const refreshAuthorizedUsb = useCallback(async () => {
+    const devs = await getAuthorizedWebUsbDevices();
+    setAuthorizedUsbDevices(devs);
+  }, []);
 
   const fetchDiscoveryStatus = useCallback(async () => {
     if (!can('impressoras_gerenciar')) return;
     try {
       const data = await apiRequest<DiscoveryState>('/api/impressoras/descobertas');
-      setDiscovery(data);
+      setDiscovery({
+        ...data,
+        discoveredPrinters: Array.isArray(data.discoveredPrinters) ? data.discoveredPrinters : [],
+        discoveredUsbPrinters: Array.isArray(data.discoveredUsbPrinters) ? data.discoveredUsbPrinters : [],
+      });
     } catch {
       // Silencioso caso ainda não inicializado
     }
   }, [can]);
 
   useEffect(() => {
+    refreshAuthorizedUsb();
     if (!can('impressoras_gerenciar')) return;
     apiRequest<{ printAgentToken: string }>('/api/print-agent/config')
       .then((d) => setAgentToken(d.printAgentToken || ''))
       .catch(() => {});
     fetchDiscoveryStatus();
-  }, [can, fetchDiscoveryStatus]);
+  }, [can, fetchDiscoveryStatus, refreshAuthorizedUsb]);
 
   useEffect(() => {
     if (!discovery.scanRequested) return;
@@ -111,22 +149,77 @@ export function ImpressorasPage() {
   }, [filasImpressao, statusFilter, setorFilter]);
 
   const openNewPrinterModal = (tipoConexao: TipoConexaoImpressora, prefillIp = '', prefillPorta = 9100) => {
+    setShowManualUsbInput(false);
     setPrinterModal({
       nome: '',
       setorId: setores[0]?.id || 'setor-bar',
       modelo: '',
       larguraMm: 80,
       conexao: tipoConexao,
-      ip: prefillIp || (tipoConexao === 'usb' ? '' : '192.168.1.110'),
+      ip: prefillIp || (tipoConexao === 'usb' || tipoConexao === 'navegador' ? '' : '192.168.1.110'),
       porta: prefillPorta || 9100,
       wifiSsid: '',
       ipFixo: true,
       timeoutMs: tipoConexao === 'wifi' ? 6000 : 4000,
-      usbDevice: tipoConexao === 'usb' ? '/dev/usb/lp0' : '',
+      usbDevice: '',
+      usbLabel: '',
+      usbVendorId: undefined,
+      usbProductId: undefined,
+      usbSerialNumber: '',
       vias: 1,
       ativa: true,
       impressoraReservaId: null,
     });
+  };
+
+  const handleToggleAutoPrint = () => {
+    const next = !browserAutoPrint;
+    setBrowserAutoPrintEnabled(next);
+    setBrowserAutoPrint(next);
+    window.dispatchEvent(new Event('comandapro:autoprint-changed'));
+    notify(
+      next ? 'success' : 'info',
+      next ? 'Impressão automática ativada neste computador' : 'Impressão automática desativada',
+      next
+        ? 'Novos pedidos enviados para impressoras "PC / Navegador" ou "USB Direto" serão impressos por esta janela.'
+        : 'Você ainda pode imprimir manualmente clicando no botão de impressora na fila.'
+    );
+  };
+
+  const handlePickWebUsb = async (showAllDevices = false) => {
+    try {
+      const sel = await pickUsbPrinterWithWebUSB(showAllDevices);
+      if (!sel || !printerModal) return;
+      await refreshAuthorizedUsb();
+      setPrinterModal({
+        ...printerModal,
+        conexao: 'usb',
+        nome: printerModal.nome?.trim() ? printerModal.nome : sel.usbLabel,
+        usbDevice: sel.usbDevice,
+        usbLabel: sel.usbLabel,
+        usbVendorId: sel.usbVendorId,
+        usbProductId: sel.usbProductId,
+        usbSerialNumber: sel.usbSerialNumber,
+      });
+      notify('success', 'Impressora USB selecionada!', `${sel.usbLabel} vinculada com sucesso.`);
+    } catch (err) {
+      notify('error', 'Não foi possível abrir o seletor USB', err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleSelectDiscoveredUsb = (u: DiscoveredUsbPrinter) => {
+    if (!printerModal) return;
+    setPrinterModal({
+      ...printerModal,
+      conexao: 'usb',
+      nome: printerModal.nome?.trim() ? printerModal.nome : u.name,
+      usbDevice: u.devicePath,
+      usbLabel: u.name,
+      usbVendorId: undefined,
+      usbProductId: undefined,
+      usbSerialNumber: '',
+    });
+    notify('success', 'Impressora selecionada!', `${u.name} preenchida automaticamente.`);
   };
 
   const handleRequestNetworkScan = async () => {
@@ -139,7 +232,7 @@ export function ImpressorasPage() {
       notify(
         'info',
         'Varredura solicitada',
-        'O Agente Local irá buscar impressoras Wi-Fi e de Rede na porta 9100 da rede do restaurante.'
+        'O Agente Local irá listar impressoras Wi-Fi, Rede Local e USB/instaladas no computador.'
       );
     } catch (err) {
       notify('error', 'Falha ao iniciar busca', err instanceof Error ? err.message : String(err));
@@ -159,7 +252,11 @@ export function ImpressorasPage() {
       return;
     }
     if (tipo === 'usb' && !printerModal.usbDevice?.trim()) {
-      notify('error', 'Porta USB obrigatória', 'Informe o caminho ou nome da fila USB.');
+      notify(
+        'error',
+        'Selecione uma impressora USB',
+        'Clique em "Selecionar Impressora USB Conectada" ou mude o modo acima para "PC / Navegador (Mais Fácil)".'
+      );
       return;
     }
 
@@ -189,10 +286,51 @@ export function ImpressorasPage() {
   const handleTestPrint = async (imp: Impressora) => {
     setBusy(true);
     try {
-      await apiRequest(`/api/impressoras/${imp.id}/teste`, { method: 'POST' });
-      notify('success', 'Teste enfileirado', `Cupom de teste ESC/POS enviado para ${imp.nome}.`);
+      const job = await apiRequest<FilaImpressao>(`/api/impressoras/${imp.id}/teste`, { method: 'POST' });
+      if (imp.conexao === 'navegador') {
+        await printReceiptViaBrowserDialog(job.textoCupom, `Teste - ${imp.nome}`, imp.larguraMm || 80);
+        await apiRequest(`/api/filas-impressao/${job.id}/confirmar-navegador`, {
+          method: 'POST',
+          body: { impressoraUtilizadaNome: imp.nome },
+        });
+        notify('success', 'Janela de impressão aberta!', 'Escolha a impressora disponível no computador e confirme.');
+      } else if (imp.conexao === 'usb' && String(imp.usbDevice || '').startsWith('webusb:')) {
+        await sendEscPosViaWebUSB(imp, job.escposBase64);
+        await apiRequest(`/api/filas-impressao/${job.id}/confirmar-navegador`, {
+          method: 'POST',
+          body: { impressoraUtilizadaNome: imp.nome },
+        });
+        notify('success', 'Cupom de teste impresso via USB!', `${imp.nome} recebeu os comandos ESC/POS.`);
+      } else {
+        notify('success', 'Teste enfileirado', `Cupom de teste ESC/POS enviado para ${imp.nome}.`);
+      }
     } catch (err) {
-      notify('error', 'Erro no teste', err instanceof Error ? err.message : String(err));
+      notify('error', 'Erro no teste de impressão', err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleBrowserPrintJob = async (job: FilaImpressao) => {
+    setBusy(true);
+    try {
+      const printer = impressoras.find((p) => p.id === job.impressoraId);
+      if (printer?.conexao === 'usb' && String(printer.usbDevice || '').startsWith('webusb:')) {
+        await sendEscPosViaWebUSB(printer, job.escposBase64);
+      } else {
+        await printReceiptViaBrowserDialog(
+          job.textoCupom,
+          `${job.setorNome} - ${job.pedidoNumero ? `Pedido #${job.pedidoNumero}` : job.tipoJob}`,
+          printer?.larguraMm || 80
+        );
+      }
+      await apiRequest(`/api/filas-impressao/${job.id}/confirmar-navegador`, {
+        method: 'POST',
+        body: { impressoraUtilizadaNome: printer?.nome || job.impressoraNome || 'Navegador' },
+      });
+      notify('success', 'Impressão enviada pelo navegador!', 'Trabalho marcado como impresso.');
+    } catch (err) {
+      notify('error', 'Falha ao imprimir pelo navegador', err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -216,6 +354,14 @@ export function ImpressorasPage() {
   const scanCliCommand = `cd print-agent && node agent.js --scan`;
 
   const renderConexaoBadge = (imp: Impressora) => {
+    if (imp.conexao === 'navegador') {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">
+          <Monitor className="h-3 w-3" />
+          PC / Navegador
+        </span>
+      );
+    }
     if (imp.conexao === 'wifi') {
       return (
         <span className="inline-flex items-center gap-1 rounded-md bg-sky-100 px-2 py-0.5 text-[11px] font-bold text-sky-800 dark:bg-sky-900/40 dark:text-sky-300">
@@ -228,7 +374,7 @@ export function ImpressorasPage() {
       return (
         <span className="inline-flex items-center gap-1 rounded-md bg-purple-100 px-2 py-0.5 text-[11px] font-bold text-purple-800 dark:bg-purple-900/40 dark:text-purple-300">
           <Usb className="h-3 w-3" />
-          USB Local
+          {String(imp.usbDevice || '').startsWith('webusb:') ? 'USB Direto (Navegador)' : 'USB Local'}
         </span>
       );
     }
@@ -251,9 +397,9 @@ export function ImpressorasPage() {
       {/* Header & Quick Add Actions */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-extrabold">Impressoras Térmicas — Wi-Fi, Rede Local e USB</h2>
+          <h2 className="text-lg font-extrabold">Impressoras Térmicas — Seleção Fácil (PC, USB, Wi-Fi e Rede)</h2>
           <p className="text-xs text-slate-500">
-            Roteamento automático ESC/POS por setor (Bar, Cozinha, Japonês, Petiscos, Caixa) via Wi-Fi ou cabo de rede
+            Roteamento automático por setor (Bar, Cozinha, Japonês, Petiscos, Caixa) via navegador ou Agente Local
           </p>
         </div>
         {can('impressoras_gerenciar') && (
@@ -262,36 +408,73 @@ export function ImpressorasPage() {
               onClick={handleRequestNetworkScan}
               disabled={busy}
               className="cp-btn-secondary text-xs"
-              title="Descobrir automaticamente o IP das impressoras Wi-Fi e de Rede conectadas no restaurante"
+              title="Buscar impressoras Wi-Fi, Rede e USB disponíveis"
             >
               <Search className={`h-4 w-4 ${discovery.scanRequested ? 'animate-spin text-brand-600' : ''}`} />
-              {discovery.scanRequested ? 'Buscando na Rede...' : 'Buscar na Rede / Wi-Fi'}
+              {discovery.scanRequested ? 'Buscando...' : 'Buscar Disponíveis'}
+            </button>
+            <button
+              onClick={() => openNewPrinterModal('navegador')}
+              className="cp-btn-primary text-xs"
+              title="Modo mais fácil: imprime direto pelo driver do seu Windows ou Mac"
+            >
+              <Monitor className="h-4 w-4" />
+              + Impressora Fácil (PC)
+            </button>
+            <button
+              onClick={() => openNewPrinterModal('usb')}
+              className="cp-btn-secondary border-purple-300 bg-purple-50 text-xs text-purple-800 hover:bg-purple-100 dark:border-purple-800 dark:bg-purple-950/40 dark:text-purple-300"
+            >
+              <Usb className="h-4 w-4" />
+              + USB
             </button>
             <button
               onClick={() => openNewPrinterModal('wifi')}
               className="cp-btn-secondary border-sky-300 bg-sky-50 text-xs text-sky-800 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300"
             >
               <Wifi className="h-4 w-4" />
-              + Impressora Wi-Fi
-            </button>
-            <button
-              onClick={() => openNewPrinterModal('rede')}
-              className="cp-btn-primary text-xs"
-            >
-              <Plus className="h-4 w-4" />
-              + Impressora na Rede
+              + Wi-Fi / Rede
             </button>
           </div>
         )}
+      </div>
+
+      {/* Browser Printing Station Toggle */}
+      <div className="cp-card flex flex-wrap items-center justify-between gap-3 border-emerald-200/80 bg-emerald-50/40 p-3.5 dark:border-emerald-900/40 dark:bg-emerald-950/15">
+        <div className="flex items-start gap-2.5">
+          <div className="rounded-xl bg-emerald-100 p-2 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">
+            <Monitor className="h-4 w-4" />
+          </div>
+          <div>
+            <p className="text-xs font-extrabold text-slate-900 dark:text-white">
+              Impressão Direta por Este Navegador (sem precisar digitar caminhos USB)
+            </p>
+            <p className="text-[11px] text-slate-600 dark:text-slate-400">
+              Para impressoras no modo <strong>PC / Navegador</strong> ou <strong>USB Direto</strong>, ative abaixo se quiser que este computador imprima novos pedidos automaticamente.
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={handleToggleAutoPrint}
+          className={`rounded-xl px-3.5 py-2 text-xs font-extrabold transition ${
+            browserAutoPrint
+              ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+              : 'border border-stone-300 bg-white text-slate-700 hover:bg-stone-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+          }`}
+        >
+          {browserAutoPrint ? 'Auto-impressão ATIVA neste PC' : 'Ativar Auto-impressão neste PC'}
+        </button>
       </div>
 
       {/* Filter pills by connection type */}
       <div className="flex flex-wrap items-center gap-2">
         {[
           { id: 'todas', label: `Todas (${impressoras.length})` },
+          { id: 'navegador', label: `PC / Navegador (${impressoras.filter((p) => p.conexao === 'navegador').length})` },
+          { id: 'usb', label: `USB (${impressoras.filter((p) => p.conexao === 'usb').length})` },
           { id: 'wifi', label: `Wi-Fi (${impressoras.filter((p) => p.conexao === 'wifi').length})` },
           { id: 'rede', label: `Rede Cabeada (${impressoras.filter((p) => (p.conexao || 'rede') === 'rede').length})` },
-          { id: 'usb', label: `USB (${impressoras.filter((p) => p.conexao === 'usb').length})` },
         ].map((tab) => (
           <button
             key={tab.id}
@@ -307,15 +490,18 @@ export function ImpressorasPage() {
         ))}
       </div>
 
-      {/* Wi-Fi & LAN Auto-Discovery Panel */}
-      {(showDiscoveryPanel || discovery.scanRequested || discovery.discoveredPrinters.length > 0) &&
+      {/* Wi-Fi, LAN & USB Auto-Discovery Panel */}
+      {(showDiscoveryPanel ||
+        discovery.scanRequested ||
+        discovery.discoveredPrinters.length > 0 ||
+        discovery.discoveredUsbPrinters.length > 0) &&
         can('impressoras_gerenciar') && (
           <div className="cp-card border-sky-200 bg-sky-50/50 p-4 dark:border-sky-900/50 dark:bg-sky-950/20">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                    Descoberta Automática de Impressoras Wi-Fi e Rede Local (Porta 9100)
+                    Impressoras Encontradas (USB do PC, Wi-Fi e Rede Local)
                   </h3>
                   <span
                     className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
@@ -334,7 +520,7 @@ export function ImpressorasPage() {
                           ? ` · Sub-redes: ${discovery.subnetsScanned.join(', ')}`
                           : ''
                       }`
-                    : 'O agente local varre a rede Wi-Fi e cabeada do restaurante em busca de impressoras térmicas ESC/POS.'}
+                    : 'Clique em uma impressora encontrada para cadastrá-la com 1 clique, ou use "+ Impressora Fácil (PC)" sem Agente Local.'}
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -344,7 +530,7 @@ export function ImpressorasPage() {
                   className="cp-btn-secondary py-1 text-xs"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${discovery.scanRequested ? 'animate-spin' : ''}`} />
-                  {discovery.scanRequested ? 'Varrendo sub-rede...' : 'Atualizar Busca'}
+                  {discovery.scanRequested ? 'Buscando...' : 'Atualizar Busca'}
                 </button>
                 <button
                   onClick={() => setShowDiscoveryPanel(false)}
@@ -356,8 +542,67 @@ export function ImpressorasPage() {
               </div>
             </div>
 
-            {discovery.discoveredPrinters.length > 0 ? (
+            {(discovery.discoveredPrinters.length > 0 || discovery.discoveredUsbPrinters.length > 0) ? (
               <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                {discovery.discoveredUsbPrinters.map((up) => {
+                  const existing = impressoras.find((imp) => imp.conexao === 'usb' && imp.usbDevice === up.devicePath);
+                  return (
+                    <div
+                      key={`usb:${up.devicePath}`}
+                      className="flex flex-col justify-between rounded-xl border border-purple-200 bg-white p-3 shadow-sm dark:border-purple-900/50 dark:bg-[#181B1F]"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-sm font-extrabold text-slate-900 dark:text-white">
+                            {up.name}
+                          </span>
+                          <span className="shrink-0 rounded bg-purple-100 px-1.5 py-0.5 text-[10px] font-bold text-purple-800 dark:bg-purple-900/40 dark:text-purple-300">
+                            USB / PC
+                          </span>
+                        </div>
+                        <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                          {up.driverName || 'Impressora instalada no computador'}
+                          {up.portName ? ` · ${up.portName}` : ''}
+                        </p>
+                      </div>
+                      <div className="mt-2.5 flex flex-wrap gap-1.5">
+                        {existing ? (
+                          <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Já configurada ({existing.nome})
+                          </span>
+                        ) : (
+                          <button
+                            onClick={() => {
+                              setShowManualUsbInput(false);
+                              setPrinterModal({
+                                nome: up.name,
+                                setorId: setores[0]?.id || 'setor-bar',
+                                modelo: up.driverName || '',
+                                larguraMm: 80,
+                                conexao: 'usb',
+                                ip: '',
+                                porta: 9100,
+                                wifiSsid: '',
+                                ipFixo: true,
+                                timeoutMs: 4000,
+                                usbDevice: up.devicePath,
+                                usbLabel: up.name,
+                                vias: 1,
+                                ativa: true,
+                                impressoraReservaId: null,
+                              });
+                            }}
+                            className="rounded-lg bg-purple-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-purple-700"
+                          >
+                            Selecionar esta USB
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+
                 {discovery.discoveredPrinters.map((dp) => {
                   const existing = impressoras.find(
                     (imp) => imp.ip === dp.ip && Number(imp.porta || 9100) === Number(dp.porta || 9100)
@@ -413,16 +658,17 @@ export function ImpressorasPage() {
                 {discovery.scanRequested ? (
                   <span>
                     Aguardando resposta do Agente Local na rede do restaurante... Certifique-se de que o agente esteja em
-                    execução em um computador conectado ao mesmo Wi-Fi / Roteador das impressoras.
+                    execução em um computador conectado ao mesmo Wi-Fi / USB das impressoras.
                   </span>
                 ) : (
                   <span>
-                    Nenhuma impressora descoberta automaticamente ainda. Você pode cadastrar o IP diretamente nos botões{' '}
-                    <strong>+ Impressora Wi-Fi</strong> ou <strong>+ Impressora na Rede</strong>, ou rodar{' '}
+                    Nenhuma impressora encontrada pelo Agente Local ainda. Sem problemas: você pode usar{' '}
+                    <strong>+ Impressora Fácil (PC)</strong> ou <strong>+ USB</strong> para selecionar a impressora direto pelo navegador!
+                    {' '}Se usar o Agente Local, rode{' '}
                     <code className="rounded bg-stone-200 px-1.5 py-0.5 font-mono dark:bg-slate-800">
                       {scanCliCommand}
-                    </code>{' '}
-                    no computador do restaurante.
+                    </code>
+                    .
                   </span>
                 )}
               </div>
@@ -432,126 +678,146 @@ export function ImpressorasPage() {
 
       {/* Printers Cards Grid */}
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        {filteredPrinters.map((imp) => (
-          <div
-            key={imp.id}
-            className={`cp-card flex flex-col justify-between p-4 ${
-              imp.ativa === false ? 'opacity-60' : ''
-            }`}
-          >
-            <div>
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2.5">
-                  <div
-                    className={`rounded-xl p-2.5 ${
-                      imp.conexao === 'wifi'
-                        ? 'bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300'
-                        : imp.conexao === 'usb'
-                        ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300'
-                        : 'bg-stone-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200'
-                    }`}
-                  >
-                    {imp.conexao === 'wifi' ? (
-                      <Wifi className="h-5 w-5" />
-                    ) : imp.conexao === 'usb' ? (
-                      <Usb className="h-5 w-5" />
-                    ) : (
-                      <Printer className="h-5 w-5" />
-                    )}
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-extrabold">{imp.nome}</h3>
-                    <div className="mt-1 flex flex-wrap items-center gap-1">
-                      <span className="rounded-md bg-brand-50 px-2 py-0.5 text-[11px] font-bold text-brand-700 dark:bg-brand-900/30 dark:text-brand-300">
-                        Setor: {imp.setorNome}
-                      </span>
-                      {imp.ativa === false && (
-                        <span className="rounded-md bg-stone-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-400">
-                          Pausada
-                        </span>
+        {filteredPrinters.map((imp) => {
+          const isBrowserManaged =
+            imp.conexao === 'navegador' || (imp.conexao === 'usb' && String(imp.usbDevice || '').startsWith('webusb:'));
+          const isOnline = imp.online || isBrowserManaged;
+          return (
+            <div
+              key={imp.id}
+              className={`cp-card flex flex-col justify-between p-4 ${
+                imp.ativa === false ? 'opacity-60' : ''
+              }`}
+            >
+              <div>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div
+                      className={`rounded-xl p-2.5 ${
+                        imp.conexao === 'navegador'
+                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                          : imp.conexao === 'wifi'
+                          ? 'bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300'
+                          : imp.conexao === 'usb'
+                          ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300'
+                          : 'bg-stone-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                      }`}
+                    >
+                      {imp.conexao === 'navegador' ? (
+                        <Monitor className="h-5 w-5" />
+                      ) : imp.conexao === 'wifi' ? (
+                        <Wifi className="h-5 w-5" />
+                      ) : imp.conexao === 'usb' ? (
+                        <Usb className="h-5 w-5" />
+                      ) : (
+                        <Printer className="h-5 w-5" />
                       )}
                     </div>
+                    <div>
+                      <h3 className="text-sm font-extrabold">{imp.nome}</h3>
+                      <div className="mt-1 flex flex-wrap items-center gap-1">
+                        <span className="rounded-md bg-brand-50 px-2 py-0.5 text-[11px] font-bold text-brand-700 dark:bg-brand-900/30 dark:text-brand-300">
+                          Setor: {imp.setorNome}
+                        </span>
+                        {imp.ativa === false && (
+                          <span className="rounded-md bg-stone-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-400">
+                            Pausada
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   </div>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      isOnline
+                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
+                        : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+                    }`}
+                  >
+                    {isOnline ? <CheckCircle2 className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
+                    {imp.conexao === 'navegador'
+                      ? 'Pronta no PC'
+                      : isOnline
+                      ? 'Online'
+                      : 'Aguard. Agente'}
+                  </span>
                 </div>
-                <span
-                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                    imp.online
-                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
-                      : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
-                  }`}
-                >
-                  {imp.online ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
-                  {imp.online ? 'Online' : 'Aguard. Agente'}
-                </span>
+
+                <div className="mt-3">{renderConexaoBadge(imp)}</div>
+
+                <div className="mt-2.5 space-y-1 text-xs text-slate-600 dark:text-slate-400">
+                  {imp.conexao === 'navegador' ? (
+                    <p>
+                      Impressão:{' '}
+                      <strong>{imp.usbLabel || 'Seleção do Windows / Mac (Navegador)'}</strong>
+                    </p>
+                  ) : imp.conexao === 'usb' ? (
+                    <p>
+                      Dispositivo:{' '}
+                      <strong className="font-mono">{imp.usbLabel || imp.usbDevice || 'USB Local'}</strong>
+                    </p>
+                  ) : (
+                    <p>
+                      Endereço:{' '}
+                      <strong className="font-mono text-slate-900 dark:text-slate-100">
+                        {imp.ip}:{imp.porta || 9100}
+                      </strong>{' '}
+                      <span className="text-[10px] text-slate-400">
+                        ({imp.ipFixo !== false ? 'IP Fixo' : 'DHCP'})
+                      </span>
+                    </p>
+                  )}
+                  {imp.modelo && (
+                    <p>
+                      Modelo: <strong>{imp.modelo}</strong>
+                    </p>
+                  )}
+                  <p>
+                    Papel: <strong>{imp.larguraMm} mm</strong> · Vias: <strong>{imp.vias || 1}</strong>
+                    {(imp.conexao === 'wifi' || imp.conexao === 'rede') && imp.timeoutMs ? (
+                      <span className="text-[11px] text-slate-400"> · Timeout {imp.timeoutMs}ms</span>
+                    ) : null}
+                  </p>
+                  {imp.impressoraReservaId && (
+                    <p>
+                      Reserva:{' '}
+                      <strong>
+                        {impressoras.find((p) => p.id === imp.impressoraReservaId)?.nome || imp.impressoraReservaId}
+                      </strong>
+                    </p>
+                  )}
+                </div>
               </div>
 
-              <div className="mt-3">{renderConexaoBadge(imp)}</div>
-
-              <div className="mt-2.5 space-y-1 text-xs text-slate-600 dark:text-slate-400">
-                {imp.conexao === 'usb' ? (
-                  <p>
-                    Porta USB: <strong className="font-mono">{imp.usbDevice || 'USB Local'}</strong>
-                  </p>
-                ) : (
-                  <p>
-                    Endereço:{' '}
-                    <strong className="font-mono text-slate-900 dark:text-slate-100">
-                      {imp.ip}:{imp.porta || 9100}
-                    </strong>{' '}
-                    <span className="text-[10px] text-slate-400">
-                      ({imp.ipFixo !== false ? 'IP Fixo' : 'DHCP'})
-                    </span>
-                  </p>
-                )}
-                {imp.modelo && (
-                  <p>
-                    Modelo: <strong>{imp.modelo}</strong>
-                  </p>
-                )}
-                <p>
-                  Papel: <strong>{imp.larguraMm} mm</strong> · Vias: <strong>{imp.vias || 1}</strong>
-                  {(imp.conexao === 'wifi' || imp.conexao === 'rede') && imp.timeoutMs ? (
-                    <span className="text-[11px] text-slate-400"> · Timeout {imp.timeoutMs}ms</span>
-                  ) : null}
-                </p>
-                {imp.impressoraReservaId && (
-                  <p>
-                    Reserva:{' '}
-                    <strong>
-                      {impressoras.find((p) => p.id === imp.impressoraReservaId)?.nome || imp.impressoraReservaId}
-                    </strong>
-                  </p>
-                )}
-              </div>
-            </div>
-
-            <div className="mt-4 flex gap-2 border-t border-stone-200 pt-3 dark:border-slate-800">
-              <button
-                onClick={() => handleTestPrint(imp)}
-                disabled={busy}
-                className="cp-btn-secondary flex-1 py-1.5 text-xs"
-              >
-                Teste de Impressão
-              </button>
-              {can('impressoras_gerenciar') && (
+              <div className="mt-4 flex gap-2 border-t border-stone-200 pt-3 dark:border-slate-800">
                 <button
-                  onClick={() =>
-                    setPrinterModal({
-                      ...imp,
-                      conexao: imp.conexao || 'rede',
-                      ipFixo: imp.ipFixo !== false,
-                      timeoutMs: imp.timeoutMs || (imp.conexao === 'wifi' ? 6000 : 4000),
-                      ativa: imp.ativa !== false,
-                    })
-                  }
-                  className="cp-btn-secondary px-3 py-1.5 text-xs"
+                  onClick={() => handleTestPrint(imp)}
+                  disabled={busy}
+                  className="cp-btn-secondary flex-1 py-1.5 text-xs"
                 >
-                  Configurar
+                  Teste de Impressão
                 </button>
-              )}
+                {can('impressoras_gerenciar') && (
+                  <button
+                    onClick={() => {
+                      setShowManualUsbInput(false);
+                      setPrinterModal({
+                        ...imp,
+                        conexao: imp.conexao || 'rede',
+                        ipFixo: imp.ipFixo !== false,
+                        timeoutMs: imp.timeoutMs || (imp.conexao === 'wifi' ? 6000 : 4000),
+                        ativa: imp.ativa !== false,
+                      });
+                    }}
+                    className="cp-btn-secondary px-3 py-1.5 text-xs"
+                  >
+                    Configurar
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Local Print Agent Setup */}
@@ -697,6 +963,14 @@ export function ImpressorasPage() {
                       <td className="py-3 text-right">
                         <div className="inline-flex gap-1.5">
                           <button
+                            onClick={() => handleBrowserPrintJob(job)}
+                            disabled={busy}
+                            className="rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                            title="Imprimir agora usando a impressora deste computador / navegador"
+                          >
+                            <Printer className="h-3.5 w-3.5" />
+                          </button>
+                          <button
                             onClick={() => setPreviewJob(job)}
                             className="rounded-lg border border-stone-200 px-2 py-1 font-semibold hover:bg-stone-100 dark:border-slate-700"
                             title="Visualizar cupom térmico"
@@ -765,26 +1039,36 @@ export function ImpressorasPage() {
               {/* Connection Type Selector Cards */}
               <div>
                 <label className="cp-label">Modo de Conexão da Impressora</label>
-                <div className="mt-1 grid grid-cols-3 gap-2.5">
+                <div className="mt-1 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                   {(
                     [
+                      {
+                        id: 'navegador' as TipoConexaoImpressora,
+                        title: 'PC / Navegador',
+                        subtitle: 'Mais fácil (Windows/Mac)',
+                        badge: 'Mais Fácil',
+                        icon: Monitor,
+                      },
+                      {
+                        id: 'usb' as TipoConexaoImpressora,
+                        title: 'USB Direto',
+                        subtitle: 'Cabo USB no PC',
+                        badge: '',
+                        icon: Usb,
+                      },
                       {
                         id: 'wifi' as TipoConexaoImpressora,
                         title: 'Wi-Fi',
                         subtitle: 'Sem fio (Roteador)',
+                        badge: '',
                         icon: Wifi,
                       },
                       {
                         id: 'rede' as TipoConexaoImpressora,
                         title: 'Rede Local',
                         subtitle: 'Cabo Ethernet LAN',
+                        badge: '',
                         icon: Network,
-                      },
-                      {
-                        id: 'usb' as TipoConexaoImpressora,
-                        title: 'USB Local',
-                        subtitle: 'Cabo direto no PC',
-                        icon: Usb,
                       },
                     ] as const
                   ).map((opt) => {
@@ -802,12 +1086,17 @@ export function ImpressorasPage() {
                             timeoutMs: opt.id === 'wifi' ? 6000 : 4000,
                           })
                         }
-                        className={`flex flex-col items-start rounded-xl border p-3 text-left transition ${
+                        className={`relative flex flex-col items-start rounded-xl border p-3 text-left transition ${
                           active
                             ? 'border-brand-600 bg-brand-50/70 ring-2 ring-brand-500/20 dark:border-brand-500 dark:bg-brand-950/30'
                             : 'border-stone-200 hover:bg-stone-50 dark:border-slate-700 dark:hover:bg-slate-800/60'
                         }`}
                       >
+                        {opt.badge && (
+                          <span className="absolute right-2 top-2 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[9px] font-extrabold text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300">
+                            {opt.badge}
+                          </span>
+                        )}
                         <Icon
                           className={`h-5 w-5 ${
                             active ? 'text-brand-600 dark:text-brand-400' : 'text-slate-500'
@@ -829,7 +1118,9 @@ export function ImpressorasPage() {
                     value={printerModal.nome || ''}
                     onChange={(e) => setPrinterModal({ ...printerModal, nome: e.target.value })}
                     placeholder={
-                      printerModal.conexao === 'wifi'
+                      printerModal.conexao === 'navegador'
+                        ? 'Ex: Impressora do Caixa / Balcão'
+                        : printerModal.conexao === 'wifi'
                         ? 'Ex: Impressora Wi-Fi Bar'
                         : 'Ex: Impressora Cozinha / Japonês'
                     }
@@ -875,16 +1166,167 @@ export function ImpressorasPage() {
                 </div>
               </div>
 
-              {/* Wi-Fi or LAN Network Configuration */}
-              {printerModal.conexao === 'usb' ? (
-                <div>
-                  <label className="cp-label">Caminho do Dispositivo ou Nome no Spooler USB</label>
-                  <input
-                    value={printerModal.usbDevice || ''}
-                    onChange={(e) => setPrinterModal({ ...printerModal, usbDevice: e.target.value })}
-                    placeholder="Ex: /dev/usb/lp0 ou Epson_TM_T20"
-                    className="cp-input font-mono"
-                  />
+              {/* PC / Navegador, USB Click-to-Select, or Wi-Fi/LAN Configuration */}
+              {printerModal.conexao === 'navegador' ? (
+                <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 dark:border-emerald-900/50 dark:bg-emerald-950/20">
+                  <div className="flex items-start gap-2.5 text-xs text-emerald-900 dark:text-emerald-200">
+                    <Monitor className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <div>
+                      <p className="font-extrabold">
+                        Sem código técnico: funciona com qualquer impressora já instalada no seu computador!
+                      </p>
+                      <p className="mt-0.5 text-[11px] opacity-90">
+                        Não precisa digitar IP nem caminho USB. Ao clicar em <strong>Teste de Impressão</strong> ou imprimir um pedido, o navegador abre a janela padrão do Windows/Mac para você escolher a impressora disponível.
+                      </p>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="cp-label">Nome de referência no PC (Opcional)</label>
+                    <input
+                      value={printerModal.usbLabel || ''}
+                      onChange={(e) => setPrinterModal({ ...printerModal, usbLabel: e.target.value })}
+                      placeholder="Ex: Epson do Caixa (Windows)"
+                      className="cp-input"
+                    />
+                  </div>
+                </div>
+              ) : printerModal.conexao === 'usb' ? (
+                <div className="space-y-3 rounded-xl border border-purple-200 bg-purple-50/50 p-3.5 dark:border-purple-900/50 dark:bg-purple-950/20">
+                  <div>
+                    <p className="text-xs font-extrabold text-slate-900 dark:text-white">
+                      Selecionar Impressora USB Disponível
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                      Clique no botão abaixo para escolher a impressora conectada no seu computador, sem precisar digitar códigos.
+                    </p>
+                  </div>
+
+                  {printerModal.usbDevice && (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs dark:border-emerald-800 dark:bg-emerald-950/40">
+                      <div className="min-w-0">
+                        <p className="font-extrabold text-emerald-900 dark:text-emerald-200">
+                          Selecionada: {printerModal.usbLabel || printerModal.usbDevice}
+                        </p>
+                        <p className="truncate font-mono text-[10px] text-emerald-700 dark:text-emerald-400">
+                          {printerModal.usbDevice}
+                        </p>
+                      </div>
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handlePickWebUsb(false)}
+                      className="cp-btn-primary bg-purple-600 text-xs hover:bg-purple-700"
+                    >
+                      <Usb className="h-4 w-4" />
+                      Selecionar Impressora USB Conectada
+                    </button>
+                    {isWebUsbSupported() && (
+                      <button
+                        type="button"
+                        onClick={() => handlePickWebUsb(true)}
+                        className="text-[11px] font-bold text-purple-700 hover:underline dark:text-purple-300"
+                      >
+                        Não apareceu? Mostrar todos dispositivos USB
+                      </button>
+                    )}
+                  </div>
+
+                  {authorizedUsbDevices.length > 0 && (
+                    <div>
+                      <p className="mb-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                        Dispositivos USB já autorizados neste navegador:
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {authorizedUsbDevices.map((dev) => (
+                          <button
+                            key={dev.usbDevice}
+                            type="button"
+                            onClick={() =>
+                              setPrinterModal({
+                                ...printerModal,
+                                nome: printerModal.nome?.trim() ? printerModal.nome : dev.usbLabel,
+                                usbDevice: dev.usbDevice,
+                                usbLabel: dev.usbLabel,
+                                usbVendorId: dev.usbVendorId,
+                                usbProductId: dev.usbProductId,
+                                usbSerialNumber: dev.usbSerialNumber,
+                              })
+                            }
+                            className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                              printerModal.usbDevice === dev.usbDevice
+                                ? 'border-purple-600 bg-purple-600 text-white'
+                                : 'border-purple-200 bg-white text-purple-800 hover:bg-purple-100 dark:border-purple-800 dark:bg-slate-800 dark:text-purple-200'
+                            }`}
+                          >
+                            {dev.usbLabel}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {discovery.discoveredUsbPrinters.length > 0 && (
+                    <div>
+                      <p className="mb-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                        Impressoras instaladas no computador (detectadas pelo Agente Local):
+                      </p>
+                      <div className="grid gap-1.5 sm:grid-cols-2">
+                        {discovery.discoveredUsbPrinters.map((u) => (
+                          <button
+                            key={`modal-usb:${u.devicePath}`}
+                            type="button"
+                            onClick={() => handleSelectDiscoveredUsb(u)}
+                            className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-left text-xs transition ${
+                              printerModal.usbDevice === u.devicePath
+                                ? 'border-purple-600 bg-purple-600 text-white'
+                                : 'border-stone-200 bg-white hover:bg-stone-50 dark:border-slate-700 dark:bg-slate-800'
+                            }`}
+                          >
+                            <span className="truncate font-bold">{u.name}</span>
+                            <span className="ml-2 shrink-0 text-[10px] opacity-80">
+                              {u.isDefault ? 'Padrão' : 'Selecionar'}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 p-2.5 text-[11px] text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                    <span>
+                      Quer usar a lista normal do Windows/Mac sem configurar cabo USB?
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPrinterModal({ ...printerModal, conexao: 'navegador' })}
+                      className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                    >
+                      Mudar para PC / Navegador
+                    </button>
+                  </div>
+
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setShowManualUsbInput((v) => !v)}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                    >
+                      {showManualUsbInput ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                      Digitar caminho ou nome no Spooler manualmente (avançado)
+                    </button>
+                    {showManualUsbInput && (
+                      <input
+                        value={printerModal.usbDevice || ''}
+                        onChange={(e) => setPrinterModal({ ...printerModal, usbDevice: e.target.value })}
+                        placeholder="Ex: EPSON TM-T20X Receipt, /dev/usb/lp0 ou Epson_TM_T20"
+                        className="cp-input mt-2 font-mono text-xs"
+                      />
+                    )}
+                  </div>
                 </div>
               ) : (
                 <div className="space-y-3 rounded-xl border border-stone-200 bg-stone-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-900/40">

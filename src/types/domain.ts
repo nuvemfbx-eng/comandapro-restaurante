@@ -331,7 +331,7 @@ export interface ItemPedido {
   estabelecimentoId: string;
 }
 
-export type TipoConexaoImpressora = 'wifi' | 'rede' | 'usb';
+export type TipoConexaoImpressora = 'wifi' | 'rede' | 'usb' | 'navegador';
 
 export interface Impressora {
   id: string;
@@ -348,6 +348,10 @@ export interface Impressora {
   ipFixo?: boolean;
   timeoutMs?: number;
   usbDevice?: string;
+  usbLabel?: string;
+  usbVendorId?: number;
+  usbProductId?: number;
+  usbSerialNumber?: string;
   impressoraReservaId?: string | null;
   ativa: boolean;
   online: boolean;
