@@ -1,0 +1,11 @@
+{
+  "name": "comandapro-print-agent",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Agente local de impressão silenciosa ESC/POS (TCP/IP 9100 e USB) para Bar, Cozinha e Caixa.",
+  "scripts": {
+    "start": "node agent.js",
+    "test-printer": "node test-tcp-printer.js"
+  }
+}

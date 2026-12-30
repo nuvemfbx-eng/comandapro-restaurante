@@ -1,0 +1,545 @@
+{
+  "entities": {
+    "Estabelecimento": {
+      "title": "Estabelecimento",
+      "description": "Configurações gerais do restaurante, taxa de serviço, regras e impressão.",
+      "type": "object",
+      "properties": {
+        "nome": { "type": "string", "maxLength": 120 },
+        "cnpj": { "type": "string", "maxLength": 30 },
+        "endereco": { "type": "string", "maxLength": 240 },
+        "telefone": { "type": "string", "maxLength": 40 },
+        "horarioFuncionamento": { "type": "string", "maxLength": 120 },
+        "logoUrl": { "type": "string", "maxLength": 450000 },
+        "taxaServicoPercentual": { "type": "number" },
+        "taxaServicoPadraoAtiva": { "type": "boolean" },
+        "permitirPedidoClienteQr": { "type": "boolean" },
+        "cardapioDigital": { "type": "object" },
+        "alertaAtrasoPadraoMin": { "type": "number" },
+        "estornarEstoqueAoCancelarPreparando": { "type": "boolean" },
+        "printAgentToken": { "type": "string", "maxLength": 120 },
+        "ownerId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["nome", "taxaServicoPercentual", "ownerId"]
+    },
+    "Usuario": {
+      "title": "Usuario",
+      "description": "Funcionário com perfil e permissões granulares individuais.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "nome": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 180 },
+        "fotoUrl": { "type": "string", "maxLength": 500 },
+        "cargo": { "type": "string", "maxLength": 30 },
+        "ativo": { "type": "boolean" },
+        "permissoes": { "type": "object" },
+        "ultimoAcesso": { "type": "string", "maxLength": 60 },
+        "estabelecimentoId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["nome", "email", "cargo", "ativo", "estabelecimentoId"]
+    },
+    "Setor": {
+      "title": "Setor",
+      "description": "Setor de produção responsável pelo preparo e impressão (Bar, Cozinha, etc.).",
+      "type": "object",
+      "properties": {
+        "nome": { "type": "string", "maxLength": 60 },
+        "codigo": { "type": "string", "maxLength": 30 },
+        "cor": { "type": "string", "maxLength": 20 },
+        "ativo": { "type": "boolean" },
+        "estabelecimentoId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["nome", "codigo", "ativo", "estabelecimentoId"]
+    },
+    "Ambiente": {
+      "title": "Ambiente",
+      "description": "Ambiente físico do salão (Salão Interno, Varanda, Área Externa, VIP).",
+      "type": "object",
+      "properties": {
+        "nome": { "type": "string", "maxLength": 60 },
+        "ordem": { "type": "number" },
+        "ativo": { "type": "boolean" },
+        "estabelecimentoId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["nome", "ordem", "ativo", "estabelecimentoId"]
+    },
+    "Mesa": {
+      "title": "Mesa",
+      "description": "Mesa física do salão com status em tempo real e vínculo de uma ou mais comandas individuais ativas.",
+      "type": "object",
+      "properties": {
+        "numero": { "type": "string", "maxLength": 20 },
+        "nome": { "type": "string", "maxLength": 60 },
+        "ambienteId": { "type": "string", "maxLength": 64 },
+        "capacidade": { "type": "number" },
+        "posX": { "type": "number" },
+        "posY": { "type": "number" },
+        "status": { "type": "string", "maxLength": 30 },
+        "comandaId": { "type": "string", "maxLength": 64 },
+        "comandaIds": { "type": "array" },
+        "comandasNumeros": { "type": "array" },
+        "garcomId": { "type": "string", "maxLength": 128 },
+        "garcomNome": { "type": "string", "maxLength": 120 },
+        "pessoas": { "type": "number" },
+        "abertaEm": { "type": "string", "maxLength": 60 },
+        "estabelecimentoId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["numero", "ambienteId", "status", "estabelecimentoId"]
+    },
+    "Reserva": {
+      "title": "Reserva",
+      "description": "Reserva antecipada de mesa.",
+      "type": "object",
+      "properties": {
+        "mesaId": { "type": "string", "maxLength": 64 },
+        "mesaNumero": { "type": "string", "maxLength": 20 },
+        "clienteNome": { "type": "string", "maxLength": 120 },
+        "telefone": { "type": "string", "maxLength": 40 },
+        "pessoas": { "type": "number" },
+        "dataHora": { "type": "string", "maxLength": 60 },
+        "status": { "type": "string", "maxLength": 30 },
+        "observacoes": { "type": "string", "maxLength": 300 },
+        "estabelecimentoId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["mesaId", "clienteNome", "dataHora", "status", "estabelecimentoId"]
+    },
+    "Comanda": {
+      "title": "Comanda",
+      "description": "Comanda individual numérica (vinculada a mesa ou avulsa) ou conta de delivery com CPF mascarado, totais, serviço, descontos e pagamentos.",
+      "type": "object",
+      "properties": {
+        "numero": { "type": "number" },
+        "comandaIndividual": { "type": "boolean" },
+        "mesaId": { "type": "string", "maxLength": 64 },
+        "mesaNumero": { "type": "string", "maxLength": 40 },
+        "mesasVinculadas": { "type": "array" },
+        "garcomId": { "type": "string", "maxLength": 128 },
+        "garcomNome": { "type": "string", "maxLength": 120 },
+        "clienteId": { "type": "string", "maxLength": 64 },
+        "clienteNome": { "type": "string", "maxLength": 120 },
+        "clienteCpfMascarado": { "type": "string", "maxLength": 20 },
+        "clienteTelefone": { "type": "string", "maxLength": 40 },
+        "pessoas": { "type": "number" },
+        "tipo": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "maxLength": 30 },
+        "saidaLiberada": { "type": "boolean" },
+        "subtotal": { "type": "number" },
+        "taxaServicoAtiva": { "type": "boolean" },
+        "taxaServico": { "type": "number" },
+        "desconto": { "type": "number" },
+        "descontoMotivo": { "type": "string", "maxLength": 200 },
+        "total": { "type": "number" },
+        "valorPago": { "type": "number" },
+        "abertaEm": { "type": "string", "maxLength": 60 },
+        "fechadaEm": { "type": "string", "maxLength": 60 },
+        "estabelecimentoId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["numero", "garcomId", "status", "total", "estabelecimentoId"]
+    },
+    "Categoria": {
+      "title": "Categoria",
+      "description": "Categoria do cardápio com ordem e visibilidade no cardápio digital.",
+      "type": "object",
+      "properties": {
+        "nome": { "type": "string", "maxLength": 60 },
+        "descricao": { "type": "string", "maxLength": 200 },
+        "ordem": { "type": "number" },
+        "icone": { "type": "string", "maxLength": 40 },
+        "ativa": { "type": "boolean" },
+        "visivelDigital": { "type": "boolean" },
+        "estabelecimentoId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["nome", "ordem", "ativa", "estabelecimentoId"]
+    },
+    "Produto": {
+      "title": "Produto",
+      "description": "Produto do cardápio com foto, setor obrigatório, variações, adicionais, ficha técnica e organização no cardápio digital.",
+      "type": "object",
+      "properties": {
+        "codigo": { "type": "string", "maxLength": 30 },
+        "nome": { "type": "string", "maxLength": 120 },
+        "categoriaId": { "type": "string", "maxLength": 64 },
+        "descricao": { "type": "string", "maxLength": 400 },
+        "fotoUrl": { "type": "string", "maxLength": 450000 },
+        "preco": { "type": "number" },
+        "setorId": { "type": "string", "maxLength": 64 },
+        "tempoPreparoMin": { "type": "number" },
+        "disponivel": { "type": "boolean" },
+        "ativo": { "type": "boolean" },
+        "visivelDigital": { "type": "boolean" },
+        "destaqueDigital": { "type": "boolean" },
+        "seloDigital": { "type": "string", "maxLength": 40 },
+        "ordemDigital": { "type": "number" },
+        "tipo": { "type": "string", "maxLength": 20 },
+        "variacoes": { "type": "array" },
+        "gruposAdicionais": { "type": "array" },
+        "fichaTecnica": { "type": "array" },
+        "estabelecimentoId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["nome", "categoriaId", "preco", "setorId", "disponivel", "ativo", "estabelecimentoId"]
+    },
+    "ProdutoCusto": {
+      "title": "ProdutoCusto",
+      "description": "Custos internos de produtos e variações (acesso restrito a gestão/relatórios).",
+      "type": "object",
+      "properties": {
+        "produtoId": { "type": "string", "maxLength": 64 },
+        "custo": { "type": "number" },
+        "variacoesCustos": { "type": "object" },
+        "atualizadoEm": { "type": "string", "maxLength": 60 },
+        "estabelecimentoId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["produtoId", "custo", "estabelecimentoId"]
+    },
+    "Pedido": {
+      "title": "Pedido",
+      "description": "Lote de pedido enviado por garçom ou delivery com proteção contra duplicidade.",
+      "type": "object",
+      "properties": {
+        "numero": { "type": "number" },
+        "idempotencyKey": { "type": "string", "maxLength": 128 },
+        "comandaId": { "type": "string", "maxLength": 64 },
+        "comandaNumero": { "type": "number" },
+        "clienteNome": { "type": "string", "maxLength": 120 },
+        "mesaId": { "type": "string", "maxLength": 64 },
+        "mesaNumero": { "type": "string", "maxLength": 40 },
+        "garcomId": { "type": "string", "maxLength": 128 },
+        "garcomNome": { "type": "string", "maxLength": 120 },
+        "tipo": { "type": "string", "maxLength": 20 },
+        "comandaAberta": { "type": "boolean" },
+        "status": { "type": "string", "maxLength": 30 },
+        "total": { "type": "number" },
+        "observacoes": { "type": "string", "maxLength": 400 },
+        "delivery": { "type": "object" },
+        "criadoEm": { "type": "string", "maxLength": 60 },
+        "estabelecimentoId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["numero", "idempotencyKey", "garcomId", "tipo", "comandaAberta", "status", "total", "criadoEm", "estabelecimentoId"]
+    },
+    "ItemPedido": {
+      "title": "ItemPedido",
+      "description": "Item individual do pedido com snapshot imutável de preço, comanda individual, setor e status KDS.",
+      "type": "object",
+      "properties": {
+        "pedidoId": { "type": "string", "maxLength": 64 },
+        "pedidoNumero": { "type": "number" },
+        "comandaId": { "type": "string", "maxLength": 64 },
+        "comandaNumero": { "type": "number" },
+        "clienteNome": { "type": "string", "maxLength": 120 },
+        "mesaId": { "type": "string", "maxLength": 64 },
+        "mesaNumero": { "type": "string", "maxLength": 40 },
+        "tipo": { "type": "string", "maxLength": 20 },
+        "produtoId": { "type": "string", "maxLength": 64 },
+        "produtoNome": { "type": "string", "maxLength": 120 },
+        "categoriaId": { "type": "string", "maxLength": 64 },
+        "setorId": { "type": "string", "maxLength": 64 },
+        "setorNome": { "type": "string", "maxLength": 60 },
+        "garcomId": { "type": "string", "maxLength": 128 },
+        "garcomNome": { "type": "string", "maxLength": 120 },
+        "quantidade": { "type": "number" },
+        "precoUnitario": { "type": "number" },
+        "variacaoNome": { "type": "string", "maxLength": 80 },
+        "adicionais": { "type": "array" },
+        "observacoes": { "type": "string", "maxLength": 400 },
+        "totalItem": { "type": "number" },
+        "comandaAberta": { "type": "boolean" },
+        "statusPreparo": { "type": "string", "maxLength": 30 },
+        "tempoPreparoMin": { "type": "number" },
+        "estoqueBaixado": { "type": "boolean" },
+        "faltaInsumo": { "type": "boolean" },
+        "esclarecimento": { "type": "string", "maxLength": 300 },
+        "canceladoPor": { "type": "string", "maxLength": 128 },
+        "canceladoPorNome": { "type": "string", "maxLength": 120 },
+        "motivoCancelamento": { "type": "string", "maxLength": 300 },
+        "criadoEm": { "type": "string", "maxLength": 60 },
+        "estabelecimentoId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["pedidoId", "comandaId", "garcomId", "produtoId", "produtoNome", "setorId", "quantidade", "precoUnitario", "totalItem", "comandaAberta", "statusPreparo", "criadoEm", "estabelecimentoId"]
+    },
+    "ItemPedidoCusto": {
+      "title": "ItemPedidoCusto",
+      "description": "Custo unitário (CMV) registrado no momento da venda (acesso restrito a relatórios/gestão).",
+      "type": "object",
+      "properties": {
+        "itemId": { "type": "string", "maxLength": 64 },
+        "pedidoId": { "type": "string", "maxLength": 64 },
+        "comandaId": { "type": "string", "maxLength": 64 },
+        "produtoId": { "type": "string", "maxLength": 64 },
+        "quantidade": { "type": "number" },
+        "custoUnitario": { "type": "number" },
+        "criadoEm": { "type": "string", "maxLength": 60 },
+        "estabelecimentoId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["itemId", "pedidoId", "custoUnitario", "criadoEm", "estabelecimentoId"]
+    },
+    "Impressora": {
+      "title": "Impressora",
+      "description": "Impressora térmica vinculada a um setor com suporte a Wi-Fi, rede cabeada TCP/IP, USB e reserva.",
+      "type": "object",
+      "properties": {
+        "nome": { "type": "string", "maxLength": 80 },
+        "setorId": { "type": "string", "maxLength": 64 },
+        "setorNome": { "type": "string", "maxLength": 60 },
+        "tipo": { "type": "string", "maxLength": 20 },
+        "modelo": { "type": "string", "maxLength": 80 },
+        "larguraMm": { "type": "number" },
+        "conexao": { "type": "string", "maxLength": 20 },
+        "ip": { "type": "string", "maxLength": 120 },
+        "porta": { "type": "number" },
+        "wifiSsid": { "type": "string", "maxLength": 80 },
+        "ipFixo": { "type": "boolean" },
+        "timeoutMs": { "type": "number" },
+        "usbDevice": { "type": "string", "maxLength": 120 },
+        "impressoraReservaId": { "type": "string", "maxLength": 64 },
+        "ativa": { "type": "boolean" },
+        "online": { "type": "boolean" },
+        "ultimoHeartbeat": { "type": "string", "maxLength": 60 },
+        "vias": { "type": "number" },
+        "estabelecimentoId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["nome", "setorId", "larguraMm", "conexao", "ativa", "estabelecimentoId"]
+    },
+    "FilaImpressao": {
+      "title": "FilaImpressao",
+      "description": "Trabalho auditável de impressão ESC/POS separado por pedido e setor.",
+      "type": "object",
+      "properties": {
+        "idempotencyKey": { "type": "string", "maxLength": 160 },
+        "tipoJob": { "type": "string", "maxLength": 30 },
+        "pedidoId": { "type": "string", "maxLength": 64 },
+        "pedidoNumero": { "type": "number" },
+        "comandaId": { "type": "string", "maxLength": 64 },
+        "mesaNumero": { "type": "string", "maxLength": 40 },
+        "garcomNome": { "type": "string", "maxLength": 120 },
+        "setorId": { "type": "string", "maxLength": 64 },
+        "setorNome": { "type": "string", "maxLength": 60 },
+        "impressoraId": { "type": "string", "maxLength": 64 },
+        "impressoraNome": { "type": "string", "maxLength": 80 },
+        "itens": { "type": "array" },
+        "textoCupom": { "type": "string", "maxLength": 8000 },
+        "escposBase64": { "type": "string", "maxLength": 16000 },
+        "status": { "type": "string", "maxLength": 30 },
+        "tentativas": { "type": "number" },
+        "ultimoErro": { "type": "string", "maxLength": 400 },
+        "reenviadoPor": { "type": "string", "maxLength": 120 },
+        "criadoEm": { "type": "string", "maxLength": 60 },
+        "impressoEm": { "type": "string", "maxLength": 60 },
+        "estabelecimentoId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["idempotencyKey", "tipoJob", "setorId", "status", "tentativas", "criadoEm", "estabelecimentoId"]
+    },
+    "Caixa": {
+      "title": "Caixa",
+      "description": "Turno de caixa individualizado por operador com conferência auditável.",
+      "type": "object",
+      "properties": {
+        "usuarioId": { "type": "string", "maxLength": 128 },
+        "usuarioNome": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "maxLength": 20 },
+        "valorInicial": { "type": "number" },
+        "observacoesAbertura": { "type": "string", "maxLength": 300 },
+        "abertoEm": { "type": "string", "maxLength": 60 },
+        "fechadoEm": { "type": "string", "maxLength": 60 },
+        "totaisSistema": { "type": "object" },
+        "totaisInformados": { "type": "object" },
+        "divergencia": { "type": "number" },
+        "estabelecimentoId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["usuarioId", "usuarioNome", "status", "valorInicial", "abertoEm", "estabelecimentoId"]
+    },
+    "MovimentacaoCaixa": {
+      "title": "MovimentacaoCaixa",
+      "description": "Movimentação de sangria, suprimento, reforço, retirada ou abertura/fechamento.",
+      "type": "object",
+      "properties": {
+        "caixaId": { "type": "string", "maxLength": 64 },
+        "tipo": { "type": "string", "maxLength": 30 },
+        "valor": { "type": "number" },
+        "motivo": { "type": "string", "maxLength": 300 },
+        "usuarioId": { "type": "string", "maxLength": 128 },
+        "usuarioNome": { "type": "string", "maxLength": 120 },
+        "criadoEm": { "type": "string", "maxLength": 60 },
+        "estabelecimentoId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["caixaId", "tipo", "valor", "usuarioId", "criadoEm", "estabelecimentoId"]
+    },
+    "Pagamento": {
+      "title": "Pagamento",
+      "description": "Registro individual de pagamento vinculado à comanda e ao turno de caixa.",
+      "type": "object",
+      "properties": {
+        "comandaId": { "type": "string", "maxLength": 64 },
+        "caixaId": { "type": "string", "maxLength": 64 },
+        "formaPagamento": { "type": "string", "maxLength": 30 },
+        "valor": { "type": "number" },
+        "valorRecebido": { "type": "number" },
+        "troco": { "type": "number" },
+        "pagadorLabel": { "type": "string", "maxLength": 80 },
+        "usuarioId": { "type": "string", "maxLength": 128 },
+        "usuarioNome": { "type": "string", "maxLength": 120 },
+        "criadoEm": { "type": "string", "maxLength": 60 },
+        "estabelecimentoId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["comandaId", "caixaId", "formaPagamento", "valor", "usuarioId", "criadoEm", "estabelecimentoId"]
+    },
+    "EstoqueItem": {
+      "title": "EstoqueItem",
+      "description": "Insumo, bebida, ingrediente ou embalagem controlado em estoque.",
+      "type": "object",
+      "properties": {
+        "nome": { "type": "string", "maxLength": 120 },
+        "tipo": { "type": "string", "maxLength": 30 },
+        "unidade": { "type": "string", "maxLength": 20 },
+        "quantidadeAtual": { "type": "number" },
+        "estoqueMinimo": { "type": "number" },
+        "custoUnitario": { "type": "number" },
+        "fornecedorId": { "type": "string", "maxLength": 64 },
+        "ativo": { "type": "boolean" },
+        "estabelecimentoId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["nome", "unidade", "quantidadeAtual", "estoqueMinimo", "custoUnitario", "estabelecimentoId"]
+    },
+    "MovimentacaoEstoque": {
+      "title": "MovimentacaoEstoque",
+      "description": "Histórico rastreável de entradas, saídas automáticas por venda, estornos e perdas.",
+      "type": "object",
+      "properties": {
+        "estoqueItemId": { "type": "string", "maxLength": 64 },
+        "estoqueItemNome": { "type": "string", "maxLength": 120 },
+        "tipo": { "type": "string", "maxLength": 30 },
+        "quantidade": { "type": "number" },
+        "custoUnitario": { "type": "number" },
+        "itemPedidoId": { "type": "string", "maxLength": 64 },
+        "motivo": { "type": "string", "maxLength": 300 },
+        "usuarioId": { "type": "string", "maxLength": 128 },
+        "usuarioNome": { "type": "string", "maxLength": 120 },
+        "criadoEm": { "type": "string", "maxLength": 60 },
+        "estabelecimentoId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["estoqueItemId", "tipo", "quantidade", "criadoEm", "estabelecimentoId"]
+    },
+    "Fornecedor": {
+      "title": "Fornecedor",
+      "description": "Cadastro de fornecedores de insumos e bebidas.",
+      "type": "object",
+      "properties": {
+        "nome": { "type": "string", "maxLength": 120 },
+        "cnpj": { "type": "string", "maxLength": 30 },
+        "telefone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 120 },
+        "estabelecimentoId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["nome", "estabelecimentoId"]
+    },
+    "Compra": {
+      "title": "Compra",
+      "description": "Registro de compra de mercadorias com entrada automática em estoque.",
+      "type": "object",
+      "properties": {
+        "fornecedorId": { "type": "string", "maxLength": 64 },
+        "fornecedorNome": { "type": "string", "maxLength": 120 },
+        "notaFiscal": { "type": "string", "maxLength": 60 },
+        "itens": { "type": "array" },
+        "total": { "type": "number" },
+        "criadoEm": { "type": "string", "maxLength": 60 },
+        "estabelecimentoId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["fornecedorNome", "total", "criadoEm", "estabelecimentoId"]
+    },
+    "Despesa": {
+      "title": "Despesa",
+      "description": "Despesa operacional do restaurante para apuração de resultado.",
+      "type": "object",
+      "properties": {
+        "descricao": { "type": "string", "maxLength": 200 },
+        "categoria": { "type": "string", "maxLength": 60 },
+        "valor": { "type": "number" },
+        "dataVencimento": { "type": "string", "maxLength": 30 },
+        "pago": { "type": "boolean" },
+        "criadoEm": { "type": "string", "maxLength": 60 },
+        "estabelecimentoId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["descricao", "categoria", "valor", "criadoEm", "estabelecimentoId"]
+    },
+    "Cliente": {
+      "title": "Cliente",
+      "description": "Cliente cadastrado por CPF/telefone para Comanda Individual, delivery e fidelidade.",
+      "type": "object",
+      "properties": {
+        "cpf": { "type": "string", "maxLength": 14 },
+        "nome": { "type": "string", "maxLength": 120 },
+        "telefone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 160 },
+        "dataNascimento": { "type": "string", "maxLength": 20 },
+        "endereco": { "type": "string", "maxLength": 240 },
+        "preferencias": { "type": "string", "maxLength": 300 },
+        "observacoes": { "type": "string", "maxLength": 300 },
+        "totalGasto": { "type": "number" },
+        "totalPedidos": { "type": "number" },
+        "pontosFidelidade": { "type": "number" },
+        "estabelecimentoId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["nome", "estabelecimentoId"]
+    },
+    "SolicitacaoMesa": {
+      "title": "SolicitacaoMesa",
+      "description": "Chamado aberto pelo cliente via QR Code da mesa.",
+      "type": "object",
+      "properties": {
+        "mesaId": { "type": "string", "maxLength": 64 },
+        "mesaNumero": { "type": "string", "maxLength": 20 },
+        "tipo": { "type": "string", "maxLength": 40 },
+        "mensagem": { "type": "string", "maxLength": 240 },
+        "status": { "type": "string", "maxLength": 20 },
+        "criadoEm": { "type": "string", "maxLength": 60 },
+        "estabelecimentoId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["mesaNumero", "tipo", "status", "criadoEm", "estabelecimentoId"]
+    },
+    "LogAuditoria": {
+      "title": "LogAuditoria",
+      "description": "Registro imutável de auditoria operacional e financeira.",
+      "type": "object",
+      "properties": {
+        "usuarioId": { "type": "string", "maxLength": 128 },
+        "usuarioNome": { "type": "string", "maxLength": 120 },
+        "acao": { "type": "string", "maxLength": 80 },
+        "entidade": { "type": "string", "maxLength": 60 },
+        "entidadeId": { "type": "string", "maxLength": 64 },
+        "detalhes": { "type": "string", "maxLength": 600 },
+        "criadoEm": { "type": "string", "maxLength": 60 },
+        "estabelecimentoId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["usuarioId", "usuarioNome", "acao", "entidade", "criadoEm", "estabelecimentoId"]
+    }
+  },
+  "firestore": {
+    "/estabelecimentos/{estabId}": { "schema": "Estabelecimento", "description": "Configuração do estabelecimento" },
+    "/usuarios/{uid}": { "schema": "Usuario", "description": "Funcionários e permissões individuais" },
+    "/setores/{setorId}": { "schema": "Setor", "description": "Setores de produção e roteamento" },
+    "/ambientes/{ambienteId}": { "schema": "Ambiente", "description": "Ambientes do salão" },
+    "/mesas/{mesaId}": { "schema": "Mesa", "description": "Mesas do restaurante" },
+    "/reservas/{reservaId}": { "schema": "Reserva", "description": "Reservas de mesas" },
+    "/comandas/{comandaId}": { "schema": "Comanda", "description": "Comandas e contas" },
+    "/categorias/{categoriaId}": { "schema": "Categoria", "description": "Categorias do cardápio" },
+    "/produtos/{produtoId}": { "schema": "Produto", "description": "Cardápio de produtos (sem custos internos)" },
+    "/produtos_custos/{produtoId}": { "schema": "ProdutoCusto", "description": "Custos internos de produtos e variações" },
+    "/pedidos/{pedidoId}": { "schema": "Pedido", "description": "Lotes de pedidos" },
+    "/itens_pedido/{itemId}": { "schema": "ItemPedido", "description": "Itens dos pedidos e fila KDS" },
+    "/itens_pedido_custos/{itemId}": { "schema": "ItemPedidoCusto", "description": "CMV unitário por item vendido" },
+    "/impressoras/{impressoraId}": { "schema": "Impressora", "description": "Impressoras térmicas por setor" },
+    "/filas_impressao/{jobId}": { "schema": "FilaImpressao", "description": "Fila auditável de impressão ESC/POS" },
+    "/caixas/{caixaId}": { "schema": "Caixa", "description": "Turnos de caixa" },
+    "/movimentacoes_caixa/{movId}": { "schema": "MovimentacaoCaixa", "description": "Sangrias e suprimentos" },
+    "/pagamentos/{pagamentoId}": { "schema": "Pagamento", "description": "Pagamentos recebidos" },
+    "/estoque/{estoqueId}": { "schema": "EstoqueItem", "description": "Saldo de estoque de insumos" },
+    "/movimentacoes_estoque/{movId}": { "schema": "MovimentacaoEstoque", "description": "Ledger de estoque" },
+    "/fornecedores/{fornecedorId}": { "schema": "Fornecedor", "description": "Fornecedores" },
+    "/compras/{compraId}": { "schema": "Compra", "description": "Compras e entradas" },
+    "/despesas/{despesaId}": { "schema": "Despesa", "description": "Despesas operacionais" },
+    "/clientes/{clienteId}": { "schema": "Cliente", "description": "Base de clientes e fidelidade" },
+    "/solicitacoes_mesa/{reqId}": { "schema": "SolicitacaoMesa", "description": "Solicitações do cardápio QR" },
+    "/logs_auditoria/{logId}": { "schema": "LogAuditoria", "description": "Trilha de auditoria" }
+  }
+}

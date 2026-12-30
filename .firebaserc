@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "gestao-restaurante-7429",
+    "production": "gestao-restaurante-7429"
+  }
+}

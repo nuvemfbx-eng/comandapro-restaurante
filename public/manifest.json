@@ -1,0 +1,19 @@
+{
+  "name": "ComandaPro — Gestão de Restaurante",
+  "short_name": "ComandaPro",
+  "description": "Sistema completo de gestão operacional para restaurantes, bares, garçons, cozinha e PDV.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FAF9F7",
+  "theme_color": "#C23D1E",
+  "orientation": "any",
+  "lang": "pt-BR",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

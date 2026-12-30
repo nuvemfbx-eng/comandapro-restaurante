@@ -1,0 +1,11 @@
+{
+  "apiKey": "AIzaSyBAWlxxXgSkBfSKmDnHCtuxtrhDg_7NddQ",
+  "appId": "1:1044641365232:web:3ee6558e1ad1bbf9885635",
+  "authDomain": "gestao-restaurante-7429.firebaseapp.com",
+  "messagingSenderId": "1044641365232",
+  "projectId": "gestao-restaurante-7429",
+  "projectNumber": "1044641365232",
+  "storageBucket": "gestao-restaurante-7429.firebasestorage.app",
+  "version": "2",
+  "firestoreDatabaseId": "gestao-restaurante-db"
+}

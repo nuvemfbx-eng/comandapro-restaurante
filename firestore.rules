@@ -1,0 +1,294 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// All mutations execute strictly server-side via Express + Firebase Admin SDK (verifyIdToken + granular RBAC + Firestore transactions + audit logs).
+// Browser clients have read-only real-time onSnapshot access strictly gated by active staff status, granular permissions, and workflow scope.
+// - estabelecimentos/{estabId}: restaurant config (no secrets; printAgentToken lives in server-only meta/print_config)
+// - usuarios/{userId}: staff profile (uid, nome, email, cargo, ativo, permissoes map, ultimoAcesso)
+// - setores, ambientes, mesas, categorias, produtos, solicitacoes_mesa: operational salao & menu catalog (NO internal costs on produtos)
+// - produtos_custos/{produtoId}: restricted internal product & variation costs (COGS)
+// - reservas/{reservaId}: table reservations containing customer phone PII
+// - comandas/{comandaId}: open & historical tabs (financial reads all; delivery_gerenciar reads delivery/retirada; waiters read open salao only; KDS denied)
+// - pedidos/{pedidoId}: salao & delivery orders with comandaAberta flag (financial reads all; delivery_gerenciar reads delivery/retirada; waiters read open salao only; KDS denied)
+// - itens_pedido/{itemId}: order line items with tipo & comandaAberta flag (NO custoUnitario; financial reads all; delivery_gerenciar reads delivery/retirada; KDS reads open all types; waiters read open salao only)
+// - itens_pedido_custos/{itemId}: restricted COGS snapshot per sold item
+// - impressoras/{impressoraId}, filas_impressao/{jobId}: thermal printers and ESC/POS print queue (KDS restricted from pre_conta jobs)
+// - caixas, movimentacoes_caixa, pagamentos: cashier shifts and financial receipts (blocked from waiters, delivery, & KDS)
+// - estoque: ingredient inventory (readable by estoque/cardapio/relatorios)
+// - movimentacoes_estoque, fornecedores, compras: stock ledger, supplier PII, and purchase invoices (blocked from cardapio_gerenciar & waiters)
+// - despesas: operating expenses (strictly relatorios_ver or dashboard_ver)
+// - clientes: CRM customer PII (blocked from waiters & KDS)
+// - logs_auditoria: immutable audit log
+//
+// Access Matrix:
+// - ALL collections -> create, update, delete: server only (`if false;`)
+// - estabelecimentos/{estabId}/meta/{docId} -> get, list, create, update, delete: server only (`if false;`)
+// - estabelecimentos, setores, ambientes, mesas, categorias, produtos, solicitacoes_mesa -> get, list: active staff
+// - produtos_custos -> get, list: cardapio_gerenciar, estoque_gerenciar, relatorios_ver, or dashboard_ver
+// - usuarios/{userId} -> get: self or usuarios_gerenciar/dashboard_ver; list: usuarios_gerenciar/dashboard_ver
+// - reservas -> get, list: mesas_gerenciar or clientes_gerenciar
+// - comandas -> get, list: financial/cashier perms (all) OR delivery_gerenciar (tipo in ['delivery','retirada']) OR waiter perms on open salao comandas (scoped by garcomId if no mesas_ver_todas)
+// - pedidos -> get, list: financial/cashier perms (all) OR delivery_gerenciar (tipo in ['delivery','retirada']) OR waiter perms on open salao orders (comandaAberta == true, scoped by garcomId if no mesas_ver_todas)
+// - itens_pedido -> get, list: financial/cashier perms (all) OR delivery_gerenciar (tipo in ['delivery','retirada']) OR KDS (comandaAberta == true) OR waiter perms on open salao items (tipo == 'salao' && comandaAberta == true, scoped by garcomId if no mesas_ver_todas)
+// - itens_pedido_custos -> get, list: relatorios_ver, dashboard_ver, or estoque_gerenciar
+// - impressoras -> get, list: impressoras_gerenciar, impressao_reimprimir, kds_cozinha, kds_bar, or caixa_operar
+// - filas_impressao -> get, list: impressoras_gerenciar/impressao_reimprimir/caixa_operar (all) OR kds_cozinha/kds_bar on tipoJob in ['producao', 'cancelamento', 'teste']
+// - caixas, movimentacoes_caixa, pagamentos -> get, list: caixa_operar, dashboard_ver, or relatorios_ver
+// - estoque -> get, list: estoque_gerenciar, cardapio_gerenciar, or relatorios_ver
+// - movimentacoes_estoque, fornecedores, compras -> get, list: estoque_gerenciar or relatorios_ver
+// - despesas -> get, list: relatorios_ver or dashboard_ver
+// - clientes -> get, list: clientes_gerenciar, delivery_gerenciar, or caixa_operar
+// - logs_auditoria -> get, list: usuarios_gerenciar, configuracoes_gerenciar, or relatorios_ver
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isAuthenticated()
+        && request.auth.token.email == 'nuvemfbx@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function staffDocExists() {
+      return isAuthenticated()
+        && exists(/databases/$(database)/documents/usuarios/$(request.auth.uid));
+    }
+
+    function staffData() {
+      return get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data;
+    }
+
+    function isActiveStaff() {
+      return isAdmin()
+        || (staffDocExists() && staffData().get('ativo', false) == true);
+    }
+
+    function hasPerm(permKey) {
+      return isAdmin()
+        || (isActiveStaff()
+          && (staffData().get('cargo', '') == 'ADMIN'
+            || (staffData().get('permissoes', {}) is map
+              && staffData().get('permissoes', {}).get(permKey, false) == true)));
+    }
+
+    function canReadFinancialOrders() {
+      return hasPerm('caixa_operar')
+        || hasPerm('dashboard_ver')
+        || hasPerm('relatorios_ver');
+    }
+
+    function isOwnGarcomDoc() {
+      return 'garcomId' in resource.data && resource.data.garcomId == request.auth.uid;
+    }
+
+    // Estabelecimento (sem segredos) e subcoleção meta estritamente bloqueada no cliente
+    match /estabelecimentos/{estabId} {
+      allow get, list: if isActiveStaff();
+      allow create, update, delete: if false;
+
+      match /meta/{docId} {
+        allow read, write: if false;
+      }
+    }
+
+    // Funcionários (contém PII: email) — somente próprio perfil ou gestores autorizados
+    match /usuarios/{userId} {
+      allow get: if isActiveStaff()
+        && (request.auth.uid == userId
+          || hasPerm('usuarios_gerenciar')
+          || hasPerm('dashboard_ver'));
+      allow list: if hasPerm('usuarios_gerenciar') || hasPerm('dashboard_ver');
+      allow create, update, delete: if false;
+    }
+
+    // Dados operacionais de salão e cardápio (sem custos internos)
+    match /setores/{setorId} {
+      allow get, list: if isActiveStaff();
+      allow create, update, delete: if false;
+    }
+
+    match /ambientes/{ambienteId} {
+      allow get, list: if isActiveStaff();
+      allow create, update, delete: if false;
+    }
+
+    match /mesas/{mesaId} {
+      allow get, list: if isActiveStaff();
+      allow create, update, delete: if false;
+    }
+
+    match /categorias/{categoriaId} {
+      allow get, list: if isActiveStaff();
+      allow create, update, delete: if false;
+    }
+
+    match /produtos/{produtoId} {
+      allow get, list: if isActiveStaff();
+      allow create, update, delete: if false;
+    }
+
+    // Custos internos de produtos (CMV/Margem — inacessível para garçons, caixa, delivery e KDS)
+    match /produtos_custos/{produtoId} {
+      allow get, list: if hasPerm('cardapio_gerenciar')
+        || hasPerm('estoque_gerenciar')
+        || hasPerm('relatorios_ver')
+        || hasPerm('dashboard_ver');
+      allow create, update, delete: if false;
+    }
+
+    match /solicitacoes_mesa/{reqId} {
+      allow get, list: if isActiveStaff();
+      allow create, update, delete: if false;
+    }
+
+    // Reservas (contém telefone de cliente — restrito a mesas_gerenciar ou clientes_gerenciar)
+    match /reservas/{reservaId} {
+      allow get, list: if hasPerm('mesas_gerenciar') || hasPerm('clientes_gerenciar');
+      allow create, update, delete: if false;
+    }
+
+    // Comandas: financeiro vê todas; delivery vê delivery/retirada; garçom vê apenas salão ABERTAS; KDS bloqueado
+    match /comandas/{comandaId} {
+      allow get, list: if canReadFinancialOrders()
+        || (hasPerm('delivery_gerenciar')
+          && resource.data.tipo in ['delivery', 'retirada'])
+        || (isActiveStaff()
+          && resource.data.tipo == 'salao'
+          && resource.data.status in ['aberta', 'aguardando_pagamento']
+          && (hasPerm('mesas_ver_todas')
+            || (hasPerm('garcom_lancar_pedido') && isOwnGarcomDoc())));
+      allow create, update, delete: if false;
+    }
+
+    // Pedidos: financeiro vê todos; delivery vê delivery/retirada; garçom vê apenas salão ABERTOS; KDS bloqueado
+    match /pedidos/{pedidoId} {
+      allow get, list: if canReadFinancialOrders()
+        || (hasPerm('delivery_gerenciar')
+          && resource.data.tipo in ['delivery', 'retirada'])
+        || (isActiveStaff()
+          && resource.data.tipo == 'salao'
+          && resource.data.comandaAberta == true
+          && (hasPerm('mesas_ver_todas')
+            || (hasPerm('garcom_lancar_pedido') && isOwnGarcomDoc())));
+      allow create, update, delete: if false;
+    }
+
+    // Itens de pedido (sem custoUnitario): financeiro vê todos; delivery vê delivery/retirada; KDS vê abertos (todos tipos); garçom vê salão ABERTOS
+    match /itens_pedido/{itemId} {
+      allow get, list: if canReadFinancialOrders()
+        || (hasPerm('delivery_gerenciar')
+          && resource.data.tipo in ['delivery', 'retirada'])
+        || ((hasPerm('kds_cozinha') || hasPerm('kds_bar'))
+          && resource.data.comandaAberta == true)
+        || (isActiveStaff()
+          && resource.data.tipo == 'salao'
+          && resource.data.comandaAberta == true
+          && (hasPerm('mesas_ver_todas')
+            || (hasPerm('garcom_lancar_pedido') && isOwnGarcomDoc())));
+      allow create, update, delete: if false;
+    }
+
+    // Custos unitários (CMV) dos itens vendidos — restrito a relatórios/dashboard/estoque
+    match /itens_pedido_custos/{itemId} {
+      allow get, list: if hasPerm('relatorios_ver')
+        || hasPerm('dashboard_ver')
+        || hasPerm('estoque_gerenciar');
+      allow create, update, delete: if false;
+    }
+
+    // Impressoras e Fila Auditável ESC/POS (KDS não acessa jobs pre_conta com totais/descontos)
+    match /impressoras/{impressoraId} {
+      allow get, list: if hasPerm('impressoras_gerenciar')
+        || hasPerm('impressao_reimprimir')
+        || hasPerm('kds_cozinha')
+        || hasPerm('kds_bar')
+        || hasPerm('caixa_operar');
+      allow create, update, delete: if false;
+    }
+
+    match /filas_impressao/{jobId} {
+      allow get, list: if hasPerm('impressoras_gerenciar')
+        || hasPerm('impressao_reimprimir')
+        || hasPerm('caixa_operar')
+        || ((hasPerm('kds_cozinha') || hasPerm('kds_bar'))
+          && resource.data.tipoJob in ['producao', 'cancelamento', 'teste']);
+      allow create, update, delete: if false;
+    }
+
+    // Caixa e Pagamentos (inacessível para garçons, delivery e KDS)
+    match /caixas/{caixaId} {
+      allow get, list: if hasPerm('caixa_operar')
+        || hasPerm('dashboard_ver')
+        || hasPerm('relatorios_ver');
+      allow create, update, delete: if false;
+    }
+
+    match /movimentacoes_caixa/{movId} {
+      allow get, list: if hasPerm('caixa_operar')
+        || hasPerm('dashboard_ver')
+        || hasPerm('relatorios_ver');
+      allow create, update, delete: if false;
+    }
+
+    match /pagamentos/{pagamentoId} {
+      allow get, list: if hasPerm('caixa_operar')
+        || hasPerm('dashboard_ver')
+        || hasPerm('relatorios_ver');
+      allow create, update, delete: if false;
+    }
+
+    // Estoque (ficha técnica no cardápio lê apenas /estoque)
+    match /estoque/{estoqueId} {
+      allow get, list: if hasPerm('estoque_gerenciar')
+        || hasPerm('cardapio_gerenciar')
+        || hasPerm('relatorios_ver');
+      allow create, update, delete: if false;
+    }
+
+    // Movimentações de estoque, fornecedores (PII) e compras (notas fiscais) — estritamente estoque/relatórios
+    match /movimentacoes_estoque/{movId} {
+      allow get, list: if hasPerm('estoque_gerenciar') || hasPerm('relatorios_ver');
+      allow create, update, delete: if false;
+    }
+
+    match /fornecedores/{fornecedorId} {
+      allow get, list: if hasPerm('estoque_gerenciar') || hasPerm('relatorios_ver');
+      allow create, update, delete: if false;
+    }
+
+    match /compras/{compraId} {
+      allow get, list: if hasPerm('estoque_gerenciar') || hasPerm('relatorios_ver');
+      allow create, update, delete: if false;
+    }
+
+    // Despesas Operacionais (restrito a relatórios ou dashboard)
+    match /despesas/{despesaId} {
+      allow get, list: if hasPerm('relatorios_ver') || hasPerm('dashboard_ver');
+      allow create, update, delete: if false;
+    }
+
+    // Clientes CRM (PII protegido — inacessível para garçons e KDS)
+    match /clientes/{clienteId} {
+      allow get, list: if hasPerm('clientes_gerenciar')
+        || hasPerm('delivery_gerenciar')
+        || hasPerm('caixa_operar');
+      allow create, update, delete: if false;
+    }
+
+    // Logs de Auditoria Imutáveis
+    match /logs_auditoria/{logId} {
+      allow get, list: if hasPerm('usuarios_gerenciar')
+        || hasPerm('configuracoes_gerenciar')
+        || hasPerm('relatorios_ver');
+      allow create, update, delete: if false;
+    }
+
+    // Negar qualquer outro caminho por padrão
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
