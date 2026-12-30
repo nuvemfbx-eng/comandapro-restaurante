@@ -1296,7 +1296,21 @@ export function PublicQrMenuPage({
   onBack?: () => void;
   embeddedPreviewData?: PublicMenuPayload;
 }) {
-  const [fetchedData, setFetchedData] = useState<PublicMenuPayload | null>(null);
+  const [fetchedData, setFetchedData] = useState<PublicMenuPayload | null>(() => {
+    if (embeddedPreviewData || typeof window === 'undefined') return null;
+    try {
+      const cached = localStorage.getItem('comandapro_public_menu_v1');
+      if (cached) {
+        const parsed = JSON.parse(cached) as PublicMenuPayload;
+        if (parsed && Array.isArray(parsed.categorias) && Array.isArray(parsed.produtos)) {
+          return parsed;
+        }
+      }
+    } catch {
+      // Ignore cache read errors
+    }
+    return null;
+  });
   const [selectedCat, setSelectedCat] = useState('todas');
   const [search, setSearch] = useState('');
   const [selectedProduct, setSelectedProduct] = useState<PublicMenuProduct | null>(null);
@@ -1316,7 +1330,7 @@ export function PublicQrMenuPage({
 
   const [feedback, setFeedback] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const [menuLoading, setMenuLoading] = useState(!embeddedPreviewData);
+  const [menuLoading, setMenuLoading] = useState(!embeddedPreviewData && !fetchedData);
   const [menuError, setMenuError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1325,15 +1339,22 @@ export function PublicQrMenuPage({
 
   const loadPublicMenu = () => {
     if (embeddedPreviewData) return;
-    setMenuLoading(true);
+    if (!fetchedData) setMenuLoading(true);
     setMenuError(null);
     apiRequest<PublicMenuPayload>('/api/public/menu', { publicRoute: true })
       .then((res) => {
         setFetchedData(res);
+        try {
+          localStorage.setItem('comandapro_public_menu_v1', JSON.stringify(res));
+        } catch {
+          // Ignore storage quota errors
+        }
       })
       .catch((err) => {
-        setFetchedData(null);
-        setMenuError(err instanceof Error ? err.message : 'Não foi possível carregar o cardápio.');
+        if (!fetchedData) {
+          setFetchedData(null);
+          setMenuError(err instanceof Error ? err.message : 'Não foi possível carregar o cardápio.');
+        }
       })
       .finally(() => setMenuLoading(false));
   };

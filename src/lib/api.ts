@@ -9,6 +9,9 @@ export function createIdempotencyKey(prefix: string): string {
 }
 
 const CLOUD_RUN_API_ORIGIN = 'https://comandapro-restaurante-1044641365232.us-east1.run.app';
+let forceCloudRunFallback =
+  typeof window !== 'undefined' &&
+  (window.location.hostname === 'pda.app.br' || window.location.hostname === 'www.pda.app.br');
 
 export async function apiRequest<T = unknown>(
   path: string,
@@ -43,16 +46,22 @@ export async function apiRequest<T = unknown>(
     window.location.origin !== CLOUD_RUN_API_ORIGIN;
 
   let res: Response;
-  try {
-    res = await fetch(path, fetchInit);
-    if (canFallback && (res.status >= 500 || res.status === 404)) {
-      res = await fetch(`${CLOUD_RUN_API_ORIGIN}${path}`, fetchInit);
-    }
-  } catch (err) {
-    if (canFallback) {
-      res = await fetch(`${CLOUD_RUN_API_ORIGIN}${path}`, fetchInit);
-    } else {
-      throw err;
+  if (canFallback && forceCloudRunFallback) {
+    res = await fetch(`${CLOUD_RUN_API_ORIGIN}${path}`, fetchInit);
+  } else {
+    try {
+      res = await fetch(path, fetchInit);
+      if (canFallback && (res.status >= 500 || res.status === 404)) {
+        forceCloudRunFallback = true;
+        res = await fetch(`${CLOUD_RUN_API_ORIGIN}${path}`, fetchInit);
+      }
+    } catch (err) {
+      if (canFallback) {
+        forceCloudRunFallback = true;
+        res = await fetch(`${CLOUD_RUN_API_ORIGIN}${path}`, fetchInit);
+      } else {
+        throw err;
+      }
     }
   }
 

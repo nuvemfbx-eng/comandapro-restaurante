@@ -4669,9 +4669,17 @@ app.delete('/api/clientes/:id', requireAuth, requirePerm('clientes_gerenciar'), 
   }
 });
 
+// Cache em memória curto para o Cardápio Digital (reduz leituras repetidas ao Firestore)
+let publicMenuCache = { payload: null, expiresAt: 0 };
+
 // Rotas públicas do Cardápio Digital QR Code (somente leitura de cardápio + solicitação de mesa)
 app.get('/api/public/menu', async (_req, res) => {
   try {
+    res.set('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+    if (publicMenuCache.payload && Date.now() < publicMenuCache.expiresAt) {
+      return res.json(publicMenuCache.payload);
+    }
+
     const [estabSnap, catsSnap, prodsSnap] = await Promise.all([
       db.collection('estabelecimentos').doc(DEFAULT_ESTAB_ID).get(),
       db.collection('categorias').where('ativa', '==', true).get(),
@@ -4728,7 +4736,7 @@ app.get('/api/public/menu', async (_req, res) => {
         gruposAdicionais: p.gruposAdicionais || [],
       }));
 
-    return res.json({
+    const payload = {
       estabelecimento: {
         nome: estab.nome,
         endereco: estab.endereco,
@@ -4740,7 +4748,10 @@ app.get('/api/public/menu', async (_req, res) => {
       },
       categorias: categoriasVisiveis,
       produtos: produtosVisiveis,
-    });
+    };
+
+    publicMenuCache = { payload, expiresAt: Date.now() + 15000 };
+    return res.json(payload);
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }
