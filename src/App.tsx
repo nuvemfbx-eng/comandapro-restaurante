@@ -24,10 +24,10 @@ function MainApp() {
 
   const [qrMode, setQrMode] = useState<{ open: boolean; mesa: string }>(() => {
     const params = new URLSearchParams(window.location.search);
-    if (params.get('cardapio-digital') === '1' || window.location.pathname === '/cardapio-digital') {
-      return { open: true, mesa: params.get('mesa') || '' };
+    if (params.get('painel') === '1' || window.location.pathname === '/painel') {
+      return { open: false, mesa: '' };
     }
-    return { open: false, mesa: '' };
+    return { open: true, mesa: params.get('mesa') || '' };
   });
 
   const [activeTab, setActiveTab] = useState<NavTab>('garcom');
@@ -84,7 +84,7 @@ function MainApp() {
         mesaNumero={qrMode.mesa}
         onBack={() => {
           setQrMode({ open: false, mesa: '' });
-          window.history.replaceState({}, '', '/');
+          window.history.replaceState({}, '', '/?painel=1');
         }}
       />
     );
@@ -106,7 +106,12 @@ function MainApp() {
   if (!firebaseUser || !staffUser) {
     return (
       <>
-        <WelcomeAuthScreen onOpenQrMenu={() => setQrMode({ open: true, mesa: '' })} />
+        <WelcomeAuthScreen
+          onOpenQrMenu={() => {
+            setQrMode({ open: true, mesa: '' });
+            window.history.replaceState({}, '', '/');
+          }}
+        />
         <ToastStack />
       </>
     );
