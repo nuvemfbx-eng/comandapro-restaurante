@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Users, Plus, Search, Star, Phone, Mail, CreditCard } from 'lucide-react';
+import { Users, Plus, Search, Star, Phone, Mail, CreditCard, Trash2 } from 'lucide-react';
 import { useRestaurant } from '../context/RestaurantContext';
 import { apiRequest } from '../lib/api';
 import { cleanCpf, formatCpf, formatPhoneBR, isValidCpf } from '../lib/cpf';
@@ -50,6 +50,16 @@ export function ClientesPage() {
       } catch {
         // Ignora erro de consulta opcional
       }
+    }
+  };
+
+  const removeCliente = async (id: string, nome: string) => {
+    if (!window.confirm(`Remover o cliente "${nome}"?`)) return;
+    try {
+      await apiRequest(`/api/clientes/${id}`, { method: 'DELETE' });
+      notify('success', 'Cliente removido');
+    } catch (err) {
+      notify('error', 'Erro ao remover cliente', err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -130,9 +140,19 @@ export function ClientesPage() {
                     </p>
                   )}
                 </div>
-                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
-                  <Star className="h-3.5 w-3.5" /> {c.pontosFidelidade || 0} pts
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
+                    <Star className="h-3.5 w-3.5" /> {c.pontosFidelidade || 0} pts
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => removeCliente(c.id, c.nome)}
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40"
+                    title="Excluir cliente"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
 
               {c.preferencias && (

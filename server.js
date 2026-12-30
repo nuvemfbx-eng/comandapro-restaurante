@@ -4150,6 +4150,26 @@ app.patch('/api/clientes/:id', requireAuth, requirePerm('clientes_gerenciar'), a
   }
 });
 
+app.delete('/api/clientes/:id', requireAuth, requirePerm('clientes_gerenciar'), async (req, res) => {
+  try {
+    const ref = db.collection('clientes').doc(req.params.id);
+    const snap = await ref.get();
+    if (!snap.exists) return res.status(404).json({ error: 'Cliente não encontrado.' });
+    const prev = snap.data();
+    await ref.delete();
+    await writeAudit(
+      req.staffUser,
+      'EXCLUIR_CLIENTE',
+      'clientes',
+      ref.id,
+      `Removeu cliente ${prev.nome || ref.id}`
+    );
+    return res.json({ ok: true });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
 // Rotas públicas do Cardápio Digital QR Code (somente leitura de cardápio + solicitação de mesa)
 app.get('/api/public/menu', async (_req, res) => {
   try {
