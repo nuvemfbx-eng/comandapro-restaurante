@@ -187,6 +187,24 @@ export interface Comanda {
   valorPago: number;
   abertaEm: string;
   fechadaEm?: string | null;
+  fechamentoGarcom?: {
+    escopo: 'comanda' | 'mesa';
+    garcomId: string;
+    garcomNome: string;
+    fechadoEm: string;
+    valorTotal: number;
+    observacao?: string;
+    pagamentosInformados: Array<{
+      formaPagamento: FormaPagamento;
+      valor: number;
+      valorRecebido: number;
+      troco: number;
+    }>;
+    statusConferencia: 'pendente' | 'confirmado' | 'rejeitado';
+    conferidoPor?: string;
+    conferidoEm?: string;
+    motivoRejeicao?: string;
+  } | null;
   estabelecimentoId: string;
 }
 

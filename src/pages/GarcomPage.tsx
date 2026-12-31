@@ -28,6 +28,7 @@ import {
   X,
   ChevronDown,
   ChevronUp,
+  CreditCard,
 } from 'lucide-react';
 import { useRestaurant } from '../context/RestaurantContext';
 import { apiRequest, createIdempotencyKey } from '../lib/api';
@@ -46,6 +47,8 @@ import {
 import { QrComandaScannerModal } from '../components/QrComandaScannerModal';
 import {
   Comanda,
+  FORMA_PAGAMENTO_LABELS,
+  FormaPagamento,
   Mesa,
   Produto,
   formatBRL,
@@ -139,6 +142,15 @@ export function GarcomPage({ initialMesaId, onClearInitialMesa }: GarcomPageProp
   const [cancelingItem, setCancelingItem] = useState<ItemPedido | null>(null);
   const [cancelReason, setCancelReason] = useState('');
   const [cancelingBusy, setCancelingBusy] = useState(false);
+
+  // Fechar Mesa / Comanda (Garçom recebe e envia ao Caixa para conferência)
+  const [closeModalOpen, setCloseModalOpen] = useState(false);
+  const [closeScope, setCloseScope] = useState<'comanda' | 'mesa'>('comanda');
+  const [closePayments, setClosePayments] = useState<
+    Array<{ id: string; formaPagamento: FormaPagamento; valor: number; valorRecebido: number }>
+  >([]);
+  const [closeObs, setCloseObs] = useState('');
+  const [closingBusy, setClosingBusy] = useState(false);
 
   React.useEffect(() => {
     if (initialMesaId) {
@@ -666,6 +678,70 @@ export function GarcomPage({ initialMesaId, onClearInitialMesa }: GarcomPageProp
     }
   };
 
+  const openWaiterCloseModal = (scope: 'comanda' | 'mesa') => {
+    if (!activeComanda) return;
+    const effectiveScope = selectedMesa && selectedMesaComandas.length > 1 ? scope : 'comanda';
+    const targetComandas = effectiveScope === 'mesa' && selectedMesa ? selectedMesaComandas : [activeComanda];
+    const totalPendente = Math.max(
+      0,
+      Math.round(
+        targetComandas.reduce((acc, c) => acc + Math.max(0, (c.total || 0) - (c.valorPago || 0)), 0) * 100
+      ) / 100
+    );
+    setCloseScope(effectiveScope);
+    setClosePayments([
+      {
+        id: 'gp-1',
+        formaPagamento: 'pix',
+        valor: totalPendente,
+        valorRecebido: totalPendente,
+      },
+    ]);
+    setCloseObs('');
+    setCloseModalOpen(true);
+  };
+
+  const handleWaiterCloseSubmit = async () => {
+    if (!activeComanda || closingBusy) return;
+    const targetComandas =
+      closeScope === 'mesa' && selectedMesa && selectedMesaComandas.length > 1
+        ? selectedMesaComandas
+        : [activeComanda];
+    const validPags = closePayments.filter((p) => Number(p.valor) > 0);
+    if (validPags.length === 0) {
+      notify('error', 'Informe o pagamento', 'Digite o valor recebido e a forma de pagamento.');
+      return;
+    }
+    setClosingBusy(true);
+    try {
+      await apiRequest('/api/garcom/fechar-conta', {
+        method: 'POST',
+        body: {
+          comandaIds: targetComandas.map((c) => c.id),
+          escopo: closeScope,
+          pagamentos: validPags.map((p) => ({
+            formaPagamento: p.formaPagamento,
+            valor: Number(p.valor),
+            valorRecebido: Number(p.valorRecebido || p.valor),
+          })),
+          observacao: closeObs.trim(),
+        },
+      });
+      notify(
+        'success',
+        closeScope === 'mesa'
+          ? `Mesa ${selectedMesa?.numero || ''} fechada e enviada ao Caixa!`
+          : `Comanda #${formatComandaNumber(activeComanda.numero)} fechada e enviada ao Caixa!`,
+        'O Caixa recebeu o aviso para conferir o valor/pagamento e dar baixa no sistema.'
+      );
+      setCloseModalOpen(false);
+    } catch (err) {
+      notify('error', 'Erro ao fechar conta', err instanceof Error ? err.message : String(err));
+    } finally {
+      setClosingBusy(false);
+    }
+  };
+
   // =========================================================================
   // VIEW B: INSIDE A SELECTED TABLE OR STANDALONE COMANDA INDIVIDUAL
   // =========================================================================
@@ -726,7 +802,7 @@ export function GarcomPage({ initialMesaId, onClearInitialMesa }: GarcomPageProp
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 onClick={() => setMesaViewTab('cardapio')}
                 className={`rounded-xl px-3.5 py-2 text-xs font-bold transition ${
@@ -747,8 +823,37 @@ export function GarcomPage({ initialMesaId, onClearInitialMesa }: GarcomPageProp
               >
                 Itens ({activeComandaItens.filter((i) => i.statusPreparo !== 'cancelado').length})
               </button>
+              <button
+                type="button"
+                onClick={() => openWaiterCloseModal(selectedMesa ? 'mesa' : 'comanda')}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-extrabold text-white shadow-sm transition hover:bg-emerald-700"
+              >
+                <CreditCard className="h-3.5 w-3.5" />
+                {selectedMesa ? 'Fechar Mesa' : 'Fechar Comanda'}
+              </button>
             </div>
           </div>
+
+          {activeComanda.fechamentoGarcom?.statusConferencia === 'pendente' && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+              <span>
+                Conta fechada por {activeComanda.fechamentoGarcom.garcomNome} (
+                {activeComanda.fechamentoGarcom.pagamentosInformados
+                  .map((p) => `${FORMA_PAGAMENTO_LABELS[p.formaPagamento]} ${formatBRL(p.valor)}`)
+                  .join(' + ')}
+                ) — aguardando conferência e baixa do Caixa.
+              </span>
+            </div>
+          )}
+
+          {activeComanda.fechamentoGarcom?.statusConferencia === 'rejeitado' && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-300 bg-red-50 px-3.5 py-2 text-xs font-bold text-red-800 dark:border-red-800 dark:bg-red-950/30 dark:text-red-200">
+              <span>
+                Fechamento devolvido pelo Caixa ({activeComanda.fechamentoGarcom.conferidoPor}):{' '}
+                {activeComanda.fechamentoGarcom.motivoRejeicao || 'Confira o valor e forma de pagamento e envie novamente.'}
+              </span>
+            </div>
+          )}
 
           {/* Barra de Comandas Individuais vinculadas à Mesa */}
           {selectedMesa && (
@@ -1497,6 +1602,195 @@ export function GarcomPage({ initialMesaId, onClearInitialMesa }: GarcomPageProp
                   className="cp-btn-danger"
                 >
                   {cancelingBusy ? 'Cancelando...' : 'Confirmar Cancelamento'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Modal: Garçom Fechar Mesa / Comanda e Informar Pagamento ao Caixa */}
+        {closeModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/60 p-4">
+            <div className="my-auto w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl dark:bg-[#181B1F]">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                    {selectedMesa ? `Fechar Mesa ${selectedMesa.numero}` : `Fechar Comanda #${formatComandaNumber(activeComanda.numero)}`}
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Informe o valor e a forma de pagamento recebidos. A conta será enviada ao Caixa para conferência e baixa.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCloseModalOpen(false)}
+                  className="rounded-lg p-1 text-slate-400 hover:bg-stone-100 dark:hover:bg-slate-800"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {selectedMesa && selectedMesaComandas.length > 1 && (
+                <div className="mt-4 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openWaiterCloseModal('comanda')}
+                    className={`rounded-xl border p-2.5 text-left text-xs font-bold transition ${
+                      closeScope === 'comanda'
+                        ? 'border-brand-600 bg-brand-50 text-brand-800 dark:border-brand-500 dark:bg-brand-950/30 dark:text-brand-200'
+                        : 'border-stone-200 bg-stone-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-300'
+                    }`}
+                  >
+                    <p>Só Comanda #{formatComandaNumber(activeComanda.numero)}</p>
+                    <p className="mt-0.5 font-mono text-sm font-extrabold">
+                      {formatBRL(Math.max(0, (activeComanda.total || 0) - (activeComanda.valorPago || 0)))}
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openWaiterCloseModal('mesa')}
+                    className={`rounded-xl border p-2.5 text-left text-xs font-bold transition ${
+                      closeScope === 'mesa'
+                        ? 'border-emerald-600 bg-emerald-50 text-emerald-800 dark:border-emerald-500 dark:bg-emerald-950/30 dark:text-emerald-200'
+                        : 'border-stone-200 bg-stone-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-300'
+                    }`}
+                  >
+                    <p>Mesa inteira ({selectedMesaComandas.length} com.)</p>
+                    <p className="mt-0.5 font-mono text-sm font-extrabold">
+                      {formatBRL(
+                        selectedMesaComandas.reduce(
+                          (acc, c) => acc + Math.max(0, (c.total || 0) - (c.valorPago || 0)),
+                          0
+                        )
+                      )}
+                    </p>
+                  </button>
+                </div>
+              )}
+
+              <div className="mt-4 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <label className="cp-label mb-0">Formas de Pagamento Recebidas</label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setClosePayments([
+                        ...closePayments,
+                        { id: `gp-${Date.now()}`, formaPagamento: 'dinheiro', valor: 0, valorRecebido: 0 },
+                      ])
+                    }
+                    className="text-xs font-bold text-brand-600 hover:underline"
+                  >
+                    + Dividir / Adicionar forma
+                  </button>
+                </div>
+
+                {closePayments.map((line, idx) => (
+                  <div
+                    key={line.id}
+                    className="grid grid-cols-12 items-end gap-2 rounded-xl border border-stone-200 bg-stone-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-900/50"
+                  >
+                    <div className="col-span-5">
+                      <label className="text-[10px] font-bold uppercase text-slate-500">Forma</label>
+                      <select
+                        value={line.formaPagamento}
+                        onChange={(e) => {
+                          const next = [...closePayments];
+                          next[idx] = { ...line, formaPagamento: e.target.value as FormaPagamento };
+                          setClosePayments(next);
+                        }}
+                        className="cp-input py-1.5 text-xs"
+                      >
+                        {(Object.keys(FORMA_PAGAMENTO_LABELS) as FormaPagamento[]).map((fp) => (
+                          <option key={fp} value={fp}>
+                            {FORMA_PAGAMENTO_LABELS[fp]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className={line.formaPagamento === 'dinheiro' ? 'col-span-3' : 'col-span-6'}>
+                      <label className="text-[10px] font-bold uppercase text-slate-500">Valor (R$)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={line.valor}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          const next = [...closePayments];
+                          next[idx] = {
+                            ...line,
+                            valor: v,
+                            valorRecebido: line.formaPagamento === 'dinheiro' ? Math.max(v, line.valorRecebido) : v,
+                          };
+                          setClosePayments(next);
+                        }}
+                        className="cp-input py-1.5 font-mono text-xs"
+                      />
+                    </div>
+                    {line.formaPagamento === 'dinheiro' && (
+                      <div className="col-span-3">
+                        <label className="text-[10px] font-bold uppercase text-slate-500">Recebido</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={line.valorRecebido}
+                          onChange={(e) => {
+                            const next = [...closePayments];
+                            next[idx] = { ...line, valorRecebido: Number(e.target.value) };
+                            setClosePayments(next);
+                          }}
+                          className="cp-input py-1.5 font-mono text-xs"
+                        />
+                      </div>
+                    )}
+                    <div className="col-span-1 flex justify-end">
+                      {closePayments.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setClosePayments(closePayments.filter((_, i) => i !== idx))}
+                          className="rounded-lg p-1.5 text-red-500 hover:bg-red-50"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    {line.formaPagamento === 'dinheiro' && line.valorRecebido > line.valor && (
+                      <div className="col-span-12 text-[11px] font-bold text-amber-700 dark:text-amber-300">
+                        Troco a devolver: {formatBRL(line.valorRecebido - line.valor)}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-3">
+                <label className="cp-label">Observação para o Caixa (opcional)</label>
+                <input
+                  value={closeObs}
+                  onChange={(e) => setCloseObs(e.target.value)}
+                  placeholder="Ex: Cliente pagou em dinheiro + PIX no balcão"
+                  className="cp-input text-xs"
+                />
+              </div>
+
+              <div className="mt-5 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCloseModalOpen(false)}
+                  className="cp-btn-secondary"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleWaiterCloseSubmit}
+                  disabled={closingBusy}
+                  className="cp-btn-primary bg-emerald-600 hover:bg-emerald-700"
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  {closingBusy ? 'Enviando ao Caixa...' : 'Confirmar Fechamento'}
                 </button>
               </div>
             </div>

@@ -90,6 +90,7 @@ export function AppShell({ activeTab, onSelectTab, children }: AppShellProps) {
     impressoras,
     filasImpressao,
     solicitacoesMesa,
+    comandas,
   } = useRestaurant();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -174,6 +175,12 @@ export function AppShell({ activeTab, onSelectTab, children }: AppShellProps) {
   const printPendingCount = filasImpressao.filter(
     (j) => j.status === 'aguardando' || j.status === 'falha' || j.status === 'reenvio_solicitado'
   ).length;
+  const pendingWaiterClosuresCount = comandas.filter(
+    (c) =>
+      c.status !== 'fechada' &&
+      c.status !== 'cancelada' &&
+      c.fechamentoGarcom?.statusConferencia === 'pendente'
+  ).length;
   const pendingCallItems = solicitacoesMesa.filter((s) => s.status === 'pendente');
   const callsPending = pendingCallItems.length;
   const showCallAlerts = can('garcom_lancar_pedido') || can('mesas_ver_todas') || can('caixa_operar');
@@ -190,7 +197,7 @@ export function AppShell({ activeTab, onSelectTab, children }: AppShellProps) {
   const allNavItems: NavItem[] = [
     { id: 'garcom', label: 'App do Garçom', shortLabel: 'Garçom', icon: Smartphone, group: 'operacao', perm: 'garcom_lancar_pedido', badge: readyCount + callsPending },
     { id: 'mesas', label: 'Mapa de Mesas', shortLabel: 'Mesas', icon: Grid2X2, group: 'operacao', perm: 'mesas_ver_todas' },
-    { id: 'caixa', label: 'Caixa / PDV', shortLabel: 'Caixa', icon: CreditCard, group: 'operacao', perm: 'caixa_operar' },
+    { id: 'caixa', label: 'Caixa / PDV', shortLabel: 'Caixa', icon: CreditCard, group: 'operacao', perm: 'caixa_operar', badge: pendingWaiterClosuresCount },
     { id: 'delivery', label: 'Delivery & Retirada', shortLabel: 'Delivery', icon: Bike, group: 'operacao', perm: 'delivery_gerenciar' },
 
     { id: 'kds_cozinha', label: 'KDS Cozinha', shortLabel: 'Cozinha', icon: ChefHat, group: 'producao', perm: 'kds_cozinha', badge: cozinhaQueueCount },

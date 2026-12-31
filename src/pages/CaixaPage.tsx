@@ -14,6 +14,7 @@ import {
   Search,
   ShieldCheck,
   X,
+  BellRing,
 } from 'lucide-react';
 import { useRestaurant } from '../context/RestaurantContext';
 import { apiRequest } from '../lib/api';
@@ -58,8 +59,18 @@ export function CaixaPage() {
     () =>
       comandas
         .filter((c) => c.status === 'aberta' || c.status === 'aguardando_pagamento')
-        .sort((a, b) => Number(a.numero) - Number(b.numero)),
+        .sort((a, b) => {
+          const aPend = a.fechamentoGarcom?.statusConferencia === 'pendente' ? 0 : 1;
+          const bPend = b.fechamentoGarcom?.statusConferencia === 'pendente' ? 0 : 1;
+          if (aPend !== bPend) return aPend - bPend;
+          return Number(a.numero) - Number(b.numero);
+        }),
     [comandas]
+  );
+
+  const pendingWaiterClosures = useMemo(
+    () => openComandas.filter((c) => c.fechamentoGarcom?.statusConferencia === 'pendente'),
+    [openComandas]
   );
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -142,25 +153,38 @@ export function CaixaPage() {
     ? Math.max(0, Math.round((selectedComanda.total - (selectedComanda.valorPago || 0)) * 100) / 100)
     : 0;
 
-  // Reset default payment line when switching comanda
+  // Reset default payment line when switching comanda (pre-fills from waiter closure if present)
   React.useEffect(() => {
     if (selectedComanda) {
       const rem = Math.max(0, Math.round((selectedComanda.total - (selectedComanda.valorPago || 0)) * 100) / 100);
-      setPaymentLines([
-        {
-          id: 'p-1',
-          formaPagamento: 'pix',
-          valor: rem,
-          valorRecebido: rem,
-          pagadorLabel: selectedComanda.clienteNome || 'Cliente 1',
-        },
-      ]);
+      const fg = selectedComanda.fechamentoGarcom;
+      if (fg?.statusConferencia === 'pendente' && Array.isArray(fg.pagamentosInformados) && fg.pagamentosInformados.length > 0) {
+        setPaymentLines(
+          fg.pagamentosInformados.map((p, idx) => ({
+            id: `fg-${idx}-${Date.now()}`,
+            formaPagamento: p.formaPagamento,
+            valor: p.valor,
+            valorRecebido: p.valorRecebido || p.valor,
+            pagadorLabel: selectedComanda.clienteNome || `Garçom (${fg.garcomNome.split(' ')[0]})`,
+          }))
+        );
+      } else {
+        setPaymentLines([
+          {
+            id: 'p-1',
+            formaPagamento: 'pix',
+            valor: rem,
+            valorRecebido: rem,
+            pagadorLabel: selectedComanda.clienteNome || 'Cliente 1',
+          },
+        ]);
+      }
       setDescontoInput(String(selectedComanda.desconto || ''));
       setDescontoMotivo(selectedComanda.descontoMotivo || '');
     } else {
       setPaymentLines([]);
     }
-  }, [selectedComanda?.id, selectedComanda?.total, selectedComanda?.valorPago]);
+  }, [selectedComanda?.id, selectedComanda?.total, selectedComanda?.valorPago, selectedComanda?.fechamentoGarcom?.fechadoEm]);
 
   const shiftStats = useMemo(() => {
     if (!openCaixa) return null;
@@ -377,6 +401,27 @@ export function CaixaPage() {
     }
   };
 
+  const handleRejectWaiterClosure = async (comanda: Comanda) => {
+    if (busy) return;
+    const motivo = window.prompt(
+      `Motivo para devolver a Comanda #${formatComandaNumber(comanda.numero)} ao garçom:`,
+      'Valor ou forma de pagamento divergente'
+    );
+    if (motivo === null) return;
+    setBusy(true);
+    try {
+      await apiRequest(`/api/comandas/${comanda.id}/rejeitar-fechamento`, {
+        method: 'POST',
+        body: { motivo: motivo.trim() || 'Divergência na conferência do Caixa' },
+      });
+      notify('info', `Comanda #${formatComandaNumber(comanda.numero)} devolvida ao garçom para correção.`);
+    } catch (err) {
+      notify('error', 'Erro ao devolver fechamento', err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const totalInformadoLines = paymentLines.reduce((acc, p) => acc + (Number(p.valor) || 0), 0);
 
   return (
@@ -474,6 +519,82 @@ export function CaixaPage() {
         </div>
       )}
 
+      {/* Aviso de Contas Fechadas pelo Garçom Aguardando Conferência */}
+      {pendingWaiterClosures.length > 0 && (
+        <div className="rounded-2xl border-2 border-amber-400 bg-amber-50 p-4 dark:border-amber-700 dark:bg-amber-950/35">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500 text-white">
+                <BellRing className="h-5 w-5" />
+              </div>
+              <div>
+                <p className="text-sm font-extrabold text-amber-950 dark:text-amber-100">
+                  {pendingWaiterClosures.length} conta(s) fechada(s) pelo garçom aguardando conferência e baixa!
+                </p>
+                <p className="text-xs text-amber-800 dark:text-amber-300">
+                  Confira o valor, a forma de pagamento recebida e confirme para dar baixa no caixa.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {pendingWaiterClosures.map((wc) => {
+              const fg = wc.fechamentoGarcom!;
+              const rem = Math.max(0, (wc.total || 0) - (wc.valorPago || 0));
+              return (
+                <div
+                  key={`wc-${wc.id}`}
+                  className="flex flex-col justify-between rounded-xl border border-amber-300 bg-white p-3 text-xs shadow-xs dark:border-amber-800 dark:bg-[#181B1F]"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-extrabold text-slate-900 dark:text-white">
+                        {wc.mesaNumero && wc.mesaNumero !== 'AVULSA' ? `Mesa ${wc.mesaNumero} · ` : ''}
+                        Comanda #{formatComandaNumber(wc.numero)}
+                      </span>
+                      <span className="font-mono text-sm font-extrabold text-emerald-700 dark:text-emerald-400">
+                        {formatBRL(rem)}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+                      Garçom: <strong>{fg.garcomNome}</strong> · {formatTimeBR(fg.fechadoEm)}
+                    </p>
+                    <p className="mt-1 font-semibold text-slate-800 dark:text-slate-200">
+                      Informado:{' '}
+                      {fg.pagamentosInformados
+                        .map((p) => `${FORMA_PAGAMENTO_LABELS[p.formaPagamento]} ${formatBRL(p.valor)}`)
+                        .join(' + ')}
+                    </p>
+                    {fg.observacao && (
+                      <p className="mt-0.5 italic text-slate-500">Obs: {fg.observacao}</p>
+                    )}
+                  </div>
+                  <div className="mt-2.5 flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedComandaId(wc.id)}
+                      className="flex-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-extrabold text-white hover:bg-emerald-700"
+                    >
+                      Conferir e Dar Baixa
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleRejectWaiterClosure(wc)}
+                      className="rounded-lg border border-red-200 px-2 py-1.5 text-[11px] font-bold text-red-600 hover:bg-red-50 dark:border-red-900/50 dark:text-red-400"
+                      title="Devolver ao garçom"
+                    >
+                      Devolver
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Main PDV Split Grid */}
       <div className="grid gap-5 lg:grid-cols-12">
         {/* Left: Open Individual Comandas + Fast QR/Number Search */}
@@ -512,6 +633,7 @@ export function CaixaPage() {
               filteredOpenComandas.map((c) => {
                 const active = selectedComanda?.id === c.id;
                 const rem = Math.max(0, c.total - (c.valorPago || 0));
+                const waiterClosedPending = c.fechamentoGarcom?.statusConferencia === 'pendente';
                 return (
                   <button
                     key={c.id}
@@ -519,6 +641,8 @@ export function CaixaPage() {
                     className={`flex w-full items-center justify-between rounded-xl border p-3.5 text-left transition ${
                       active
                         ? 'border-brand-600 bg-brand-50/70 dark:bg-brand-900/25'
+                        : waiterClosedPending
+                        ? 'border-amber-300 bg-amber-50/50 hover:bg-amber-50 dark:border-amber-800 dark:bg-amber-950/20'
                         : 'border-stone-200 hover:bg-stone-50 dark:border-slate-800 dark:hover:bg-slate-800/50'
                     }`}
                   >
@@ -530,11 +654,15 @@ export function CaixaPage() {
                         <span className="truncate text-sm font-extrabold">
                           {c.clienteNome || `Mesa ${c.mesaNumero}`}
                         </span>
-                        {c.status === 'aguardando_pagamento' && (
+                        {waiterClosedPending ? (
+                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-extrabold text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300">
+                            Fechada p/ Garçom · Conferir
+                          </span>
+                        ) : c.status === 'aguardando_pagamento' ? (
                           <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
                             Conta pedida
                           </span>
-                        )}
+                        ) : null}
                       </div>
                       <p className="mt-0.5 truncate text-xs text-slate-500">
                         {c.mesaNumero === 'AVULSA'
@@ -605,6 +733,40 @@ export function CaixaPage() {
                   Imprimir Pré-conta
                 </button>
               </div>
+
+              {selectedComanda.fechamentoGarcom?.statusConferencia === 'pendente' && (
+                <div className="rounded-2xl border-2 border-emerald-400 bg-emerald-50/80 p-4 text-xs dark:border-emerald-800 dark:bg-emerald-950/30">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-extrabold text-emerald-900 dark:text-emerald-200">
+                        Conferência do Fechamento do Garçom ({selectedComanda.fechamentoGarcom.garcomNome})
+                      </p>
+                      <p className="mt-0.5 text-emerald-800 dark:text-emerald-300">
+                        Fechado às {formatTimeBR(selectedComanda.fechamentoGarcom.fechadoEm)} ·{' '}
+                        <strong>
+                          {selectedComanda.fechamentoGarcom.pagamentosInformados
+                            .map((p) => `${FORMA_PAGAMENTO_LABELS[p.formaPagamento]} ${formatBRL(p.valor)}`)
+                            .join(' + ')}
+                        </strong>
+                        {selectedComanda.fechamentoGarcom.observacao
+                          ? ` · Obs: ${selectedComanda.fechamentoGarcom.observacao}`
+                          : ''}
+                      </p>
+                      <p className="mt-1 text-[11px] text-emerald-700 dark:text-emerald-400">
+                        Os valores abaixo já foram preenchidos com o que o garçom informou. Confira o recebimento e clique em <strong>Confirmar Pagamento e Encerrar Conta</strong> para dar baixa no caixa.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleRejectWaiterClosure(selectedComanda)}
+                      className="rounded-xl border border-red-300 bg-white px-3 py-1.5 text-xs font-bold text-red-600 hover:bg-red-50 dark:border-red-900/60 dark:bg-slate-900 dark:text-red-400"
+                    >
+                      Devolver ao Garçom
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Aviso de outras comandas individuais abertas na mesma mesa */}
               {siblingComandasOnTable.length > 0 && (

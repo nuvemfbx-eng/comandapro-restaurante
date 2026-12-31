@@ -3829,12 +3829,21 @@ app.post('/api/comandas/:id/pagamentos', requireAuth, requirePerm('caixa_operar'
         cliSnap = await tx.get(cliRef);
       }
 
-      tx.update(comRef, {
+      const comUpdatePayload = {
         valorPago: novoValorPago,
         status: quitada ? 'fechada' : comanda.status,
         saidaLiberada: quitada ? true : Boolean(comanda.saidaLiberada),
         fechadaEm: quitada ? ts : null,
-      });
+      };
+      if (quitada && comanda.fechamentoGarcom && comanda.fechamentoGarcom.statusConferencia === 'pendente') {
+        comUpdatePayload.fechamentoGarcom = {
+          ...comanda.fechamentoGarcom,
+          statusConferencia: 'confirmado',
+          conferidoPor: req.staffUser.nome,
+          conferidoEm: ts,
+        };
+      }
+      tx.update(comRef, comUpdatePayload);
 
       if (quitada && cliRef && cliSnap && cliSnap.exists) {
         const c = cliSnap.data();
@@ -3893,6 +3902,182 @@ app.post('/api/comandas/:id/pagamentos', requireAuth, requirePerm('caixa_operar'
     return res.status(201).json(result);
   } catch (err) {
     return res.status(err.statusCode || 500).json({ error: err.message });
+  }
+});
+
+// Garçom fecha comanda ou mesa inteira informando pagamento recebido (vai para conferência no Caixa)
+app.post('/api/garcom/fechar-conta', requireAuth, requirePerm('garcom_lancar_pedido'), async (req, res) => {
+  try {
+    const {
+      comandaIds = [],
+      escopo = 'comanda',
+      pagamentos = [],
+      observacao = '',
+    } = req.body || {};
+
+    const cleanIds = Array.from(new Set((Array.isArray(comandaIds) ? comandaIds : []).filter(Boolean)));
+    if (cleanIds.length === 0) {
+      return res.status(400).json({ error: 'Selecione ao menos uma comanda ou mesa para fechar.' });
+    }
+
+    const cleanPags = (Array.isArray(pagamentos) ? pagamentos : [])
+      .map((p) => {
+        const valor = roundMoney(p.valor);
+        const forma = String(p.formaPagamento || 'pix');
+        const valorRecebido = roundMoney(p.valorRecebido || valor);
+        const troco = forma === 'dinheiro' ? Math.max(0, roundMoney(valorRecebido - valor)) : 0;
+        return { formaPagamento: forma, valor, valorRecebido, troco };
+      })
+      .filter((p) => p.valor > 0);
+
+    if (cleanPags.length === 0) {
+      return res.status(400).json({ error: 'Informe pelo menos uma forma de pagamento com valor maior que zero.' });
+    }
+
+    const estabSnap = await db.collection('estabelecimentos').doc(DEFAULT_ESTAB_ID).get();
+    const estab = estabSnap.data();
+
+    const comandasData = [];
+    for (const cId of cleanIds) {
+      await recomputeComandaTotals(cId, estab);
+      const cSnap = await db.collection('comandas').doc(cId).get();
+      if (!cSnap.exists) {
+        return res.status(404).json({ error: `Comanda ${cId} não encontrada.` });
+      }
+      const c = cSnap.data();
+      if (c.status === 'fechada' || c.status === 'cancelada') {
+        return res.status(409).json({ error: `Comanda #${c.numero} já está ${c.status}.` });
+      }
+      comandasData.push({ id: cSnap.id, ref: cSnap.ref, ...c });
+    }
+
+    const totalGeral = roundMoney(
+      comandasData.reduce((acc, c) => acc + Math.max(0, roundMoney((c.total || 0) - (c.valorPago || 0))), 0)
+    );
+    const totalInformado = roundMoney(cleanPags.reduce((acc, p) => acc + p.valor, 0));
+    const ts = nowIso();
+    const mesaIdsToSync = new Set();
+    const cleanObs = String(observacao || '').trim().slice(0, 240);
+
+    const batch = db.batch();
+    for (const c of comandasData) {
+      const saldoComanda = Math.max(0, roundMoney((c.total || 0) - (c.valorPago || 0)));
+      // Se for fechamento de comanda única, usa exatamente as linhas informadas; se for mesa inteira com várias comandas, distribui proporcionalmente
+      let pagsDaComanda = cleanPags;
+      if (comandasData.length > 1 && totalGeral > 0) {
+        const ratio = saldoComanda / totalGeral;
+        let alocado = 0;
+        pagsDaComanda = cleanPags.map((p, idx) => {
+          const val =
+            idx === cleanPags.length - 1
+              ? Math.max(0, roundMoney(saldoComanda - alocado))
+              : roundMoney(p.valor * ratio);
+          alocado = roundMoney(alocado + val);
+          return {
+            formaPagamento: p.formaPagamento,
+            valor: val,
+            valorRecebido: idx === cleanPags.length - 1 && p.formaPagamento === 'dinheiro' && p.troco > 0
+              ? roundMoney(val + p.troco)
+              : val,
+            troco: idx === cleanPags.length - 1 ? p.troco : 0,
+          };
+        }).filter((p) => p.valor > 0);
+        if (pagsDaComanda.length === 0 && saldoComanda > 0) {
+          pagsDaComanda = [{
+            formaPagamento: cleanPags[0].formaPagamento,
+            valor: saldoComanda,
+            valorRecebido: saldoComanda,
+            troco: 0,
+          }];
+        }
+      }
+
+      batch.update(c.ref, {
+        status: 'aguardando_pagamento',
+        fechamentoGarcom: {
+          escopo: escopo === 'mesa' ? 'mesa' : 'comanda',
+          garcomId: req.staffUser.uid || req.staffUser.id,
+          garcomNome: req.staffUser.nome,
+          fechadoEm: ts,
+          valorTotal: comandasData.length > 1 ? saldoComanda : totalInformado,
+          observacao: cleanObs,
+          pagamentosInformados: pagsDaComanda,
+          statusConferencia: 'pendente',
+        },
+      });
+
+      const linked = c.mesasVinculadas?.length ? c.mesasVinculadas : c.mesaId ? [c.mesaId] : [];
+      for (const mId of linked) mesaIdsToSync.add(mId);
+    }
+
+    await batch.commit();
+
+    for (const mId of mesaIdsToSync) {
+      await syncMesaStateFromComandas(mId);
+    }
+
+    await writeAudit(
+      req.staffUser,
+      'GARCOM_FECHOU_CONTA',
+      'comandas',
+      cleanIds[0],
+      `Garçom ${req.staffUser.nome} fechou ${escopo === 'mesa' ? 'Mesa' : 'Comanda'} (${comandasData.map((c) => `#${c.numero}`).join(', ')}) — Informado ${cleanPags.map((p) => `${p.formaPagamento} R$ ${p.valor.toFixed(2)}`).join(' + ')} (aguardando conferência no Caixa)`
+    );
+
+    return res.json({
+      ok: true,
+      escopo,
+      comandaIds: cleanIds,
+      totalGeral,
+      totalInformado,
+    });
+  } catch (err) {
+    return res.status(err.statusCode || 500).json({ error: err.message });
+  }
+});
+
+// Caixa rejeita / devolve fechamento do garçom para correção
+app.post('/api/comandas/:id/rejeitar-fechamento', requireAuth, requirePerm('caixa_operar'), async (req, res) => {
+  try {
+    const comRef = db.collection('comandas').doc(req.params.id);
+    const snap = await comRef.get();
+    if (!snap.exists) return res.status(404).json({ error: 'Comanda não encontrada.' });
+    const comanda = snap.data();
+    if (comanda.status === 'fechada') {
+      return res.status(409).json({ error: 'Esta comanda já foi quitada no caixa.' });
+    }
+    const motivo = String(req.body?.motivo || 'Divergência de valor ou forma de pagamento').trim().slice(0, 200);
+    const ts = nowIso();
+
+    await comRef.update({
+      status: 'aberta',
+      fechamentoGarcom: comanda.fechamentoGarcom
+        ? {
+            ...comanda.fechamentoGarcom,
+            statusConferencia: 'rejeitado',
+            conferidoPor: req.staffUser.nome,
+            conferidoEm: ts,
+            motivoRejeicao: motivo,
+          }
+        : null,
+    });
+
+    const linked = comanda.mesasVinculadas?.length ? comanda.mesasVinculadas : comanda.mesaId ? [comanda.mesaId] : [];
+    for (const mId of linked) {
+      await syncMesaStateFromComandas(mId);
+    }
+
+    await writeAudit(
+      req.staffUser,
+      'CAIXA_REJEITOU_FECHAMENTO',
+      'comandas',
+      comRef.id,
+      `Caixa ${req.staffUser.nome} devolveu fechamento da Comanda #${comanda.numero}: ${motivo}`
+    );
+
+    return res.json({ ok: true, id: comRef.id });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
   }
 });
 
