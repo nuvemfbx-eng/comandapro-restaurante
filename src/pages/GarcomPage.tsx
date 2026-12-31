@@ -143,11 +143,19 @@ export function GarcomPage({ initialMesaId, onClearInitialMesa }: GarcomPageProp
   const [cancelReason, setCancelReason] = useState('');
   const [cancelingBusy, setCancelingBusy] = useState(false);
 
-  // Fechar Mesa / Comanda (Garçom recebe e envia ao Caixa para conferência)
+  // Fechar Mesa / Comanda (Garçom recebe, divide por pessoas e envia ao Caixa para conferência)
   const [closeModalOpen, setCloseModalOpen] = useState(false);
   const [closeScope, setCloseScope] = useState<'comanda' | 'mesa'>('comanda');
+  const [splitPeopleCount, setSplitPeopleCount] = useState<number>(1);
   const [closePayments, setClosePayments] = useState<
-    Array<{ id: string; formaPagamento: FormaPagamento; valor: number; valorRecebido: number }>
+    Array<{
+      id: string;
+      pagadorLabel: string;
+      formaPagamento: FormaPagamento;
+      valor: number;
+      valorRecebido: number;
+      pago: boolean;
+    }>
   >([]);
   const [closeObs, setCloseObs] = useState('');
   const [closingBusy, setClosingBusy] = useState(false);
@@ -678,27 +686,106 @@ export function GarcomPage({ initialMesaId, onClearInitialMesa }: GarcomPageProp
     }
   };
 
+  const round2 = (v: number) => Math.round((Number(v) || 0) * 100) / 100;
+
+  const getCloseTargetTotal = (scope: 'comanda' | 'mesa') => {
+    if (!activeComanda) return 0;
+    const effectiveScope = selectedMesa && selectedMesaComandas.length > 1 ? scope : 'comanda';
+    const targetComandas = effectiveScope === 'mesa' && selectedMesa ? selectedMesaComandas : [activeComanda];
+    return Math.max(
+      0,
+      round2(targetComandas.reduce((acc, c) => acc + Math.max(0, (c.total || 0) - (c.valorPago || 0)), 0))
+    );
+  };
+
+  const buildSplitLines = (totalTarget: number, count: number, clienteNome?: string | null) => {
+    const safeCount = Math.max(1, Math.min(20, Math.floor(count) || 1));
+    const totalCents = Math.max(0, Math.round(totalTarget * 100));
+    const baseCents = Math.floor(totalCents / safeCount);
+    const remCents = totalCents - baseCents * safeCount;
+    return Array.from({ length: safeCount }, (_, i) => {
+      const val = (baseCents + (i < remCents ? 1 : 0)) / 100;
+      return {
+        id: `gp-${i + 1}-${Date.now()}`,
+        pagadorLabel: safeCount === 1 ? clienteNome || 'Pagamento único' : `Pessoa ${i + 1}`,
+        formaPagamento: 'pix' as FormaPagamento,
+        valor: val,
+        valorRecebido: val,
+        pago: false,
+      };
+    });
+  };
+
   const openWaiterCloseModal = (scope: 'comanda' | 'mesa') => {
     if (!activeComanda) return;
     const effectiveScope = selectedMesa && selectedMesaComandas.length > 1 ? scope : 'comanda';
-    const targetComandas = effectiveScope === 'mesa' && selectedMesa ? selectedMesaComandas : [activeComanda];
-    const totalPendente = Math.max(
-      0,
-      Math.round(
-        targetComandas.reduce((acc, c) => acc + Math.max(0, (c.total || 0) - (c.valorPago || 0)), 0) * 100
-      ) / 100
-    );
+    const totalPendente = getCloseTargetTotal(effectiveScope);
     setCloseScope(effectiveScope);
-    setClosePayments([
-      {
-        id: 'gp-1',
-        formaPagamento: 'pix',
-        valor: totalPendente,
-        valorRecebido: totalPendente,
-      },
-    ]);
+    setSplitPeopleCount(1);
+    setClosePayments(
+      buildSplitLines(
+        totalPendente,
+        1,
+        effectiveScope === 'comanda' ? activeComanda.clienteNome : null
+      )
+    );
     setCloseObs('');
     setCloseModalOpen(true);
+  };
+
+  const handleChangeSplitCount = (nextCount: number) => {
+    const clamped = Math.max(1, Math.min(20, Math.floor(nextCount) || 1));
+    const totalPendente = getCloseTargetTotal(closeScope);
+    setSplitPeopleCount(clamped);
+    setClosePayments(
+      buildSplitLines(
+        totalPendente,
+        clamped,
+        closeScope === 'comanda' ? activeComanda?.clienteNome : null
+      )
+    );
+  };
+
+  const handleUpdateCloseLineValue = (idx: number, rawVal: number) => {
+    const totalPendente = getCloseTargetTotal(closeScope);
+    const editedVal = Math.max(0, round2(rawVal));
+
+    setClosePayments((prev) => {
+      const fixedOtherPaid = prev.reduce(
+        (acc, p, i) => (i !== idx && p.pago ? round2(acc + p.valor) : acc),
+        0
+      );
+      const remainingForUnpaid = Math.max(0, round2(totalPendente - fixedOtherPaid - editedVal));
+      const otherUnpaidIndices = prev
+        .map((p, i) => ({ p, i }))
+        .filter(({ p, i }) => i !== idx && !p.pago)
+        .map(({ i }) => i);
+
+      const remCents = Math.round(remainingForUnpaid * 100);
+      const n = otherUnpaidIndices.length;
+      const baseCents = n > 0 ? Math.floor(remCents / n) : 0;
+      const extraCents = n > 0 ? remCents - baseCents * n : 0;
+
+      return prev.map((line, i) => {
+        if (i === idx) {
+          return {
+            ...line,
+            valor: editedVal,
+            valorRecebido: line.formaPagamento === 'dinheiro' ? Math.max(editedVal, line.valorRecebido) : editedVal,
+          };
+        }
+        const pos = otherUnpaidIndices.indexOf(i);
+        if (pos !== -1) {
+          const share = (baseCents + (pos < extraCents ? 1 : 0)) / 100;
+          return {
+            ...line,
+            valor: share,
+            valorRecebido: line.formaPagamento === 'dinheiro' ? Math.max(share, share) : share,
+          };
+        }
+        return line;
+      });
+    });
   };
 
   const handleWaiterCloseSubmit = async () => {
@@ -707,11 +794,26 @@ export function GarcomPage({ initialMesaId, onClearInitialMesa }: GarcomPageProp
       closeScope === 'mesa' && selectedMesa && selectedMesaComandas.length > 1
         ? selectedMesaComandas
         : [activeComanda];
+    const totalPendente = getCloseTargetTotal(closeScope);
     const validPags = closePayments.filter((p) => Number(p.valor) > 0);
     if (validPags.length === 0) {
       notify('error', 'Informe o pagamento', 'Digite o valor recebido e a forma de pagamento.');
       return;
     }
+
+    if (closePayments.length > 1) {
+      const paidSum = round2(closePayments.filter((p) => p.pago).reduce((acc, p) => acc + Number(p.valor || 0), 0));
+      const missing = round2(totalPendente - paidSum);
+      if (missing > 0.01) {
+        notify(
+          'warning',
+          `Ainda falta receber ${formatBRL(missing)}`,
+          'Marque cada pessoa como "Pago" conforme for recebendo até zerar a conta.'
+        );
+        return;
+      }
+    }
+
     setClosingBusy(true);
     try {
       await apiRequest('/api/garcom/fechar-conta', {
@@ -720,6 +822,7 @@ export function GarcomPage({ initialMesaId, onClearInitialMesa }: GarcomPageProp
           comandaIds: targetComandas.map((c) => c.id),
           escopo: closeScope,
           pagamentos: validPags.map((p) => ({
+            pagadorLabel: p.pagadorLabel,
             formaPagamento: p.formaPagamento,
             valor: Number(p.valor),
             valorRecebido: Number(p.valorRecebido || p.valor),
@@ -731,7 +834,7 @@ export function GarcomPage({ initialMesaId, onClearInitialMesa }: GarcomPageProp
         'success',
         closeScope === 'mesa'
           ? `Mesa ${selectedMesa?.numero || ''} fechada e enviada ao Caixa!`
-          : `Comanda #${formatComandaNumber(activeComanda.numero)} fechada e enviada ao Caixa!`,
+          : `Comanda #${formatComandaNumber(activeComanda.numero)}${activeComanda.clienteNome ? ` (${activeComanda.clienteNome})` : ''} fechada e enviada ao Caixa!`,
         'O Caixa recebeu o aviso para conferir o valor/pagamento e dar baixa no sistema.'
       );
       setCloseModalOpen(false);
@@ -1609,193 +1712,348 @@ export function GarcomPage({ initialMesaId, onClearInitialMesa }: GarcomPageProp
         )}
 
         {/* Modal: Garçom Fechar Mesa / Comanda e Informar Pagamento ao Caixa */}
-        {closeModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/60 p-4">
-            <div className="my-auto w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl dark:bg-[#181B1F]">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-                    {selectedMesa ? `Fechar Mesa ${selectedMesa.numero}` : `Fechar Comanda #${formatComandaNumber(activeComanda.numero)}`}
-                  </h3>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    Informe o valor e a forma de pagamento recebidos. A conta será enviada ao Caixa para conferência e baixa.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setCloseModalOpen(false)}
-                  className="rounded-lg p-1 text-slate-400 hover:bg-stone-100 dark:hover:bg-slate-800"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
+        {closeModalOpen && (() => {
+          const totalTarget = getCloseTargetTotal(closeScope);
+          const paidSum = round2(
+            closePayments.filter((p) => p.pago).reduce((acc, p) => acc + (Number(p.valor) || 0), 0)
+          );
+          const faltaReceber = Math.max(0, round2(totalTarget - paidSum));
+          const isSplit = closePayments.length > 1;
+          const allPaidOrSingle = !isSplit || faltaReceber <= 0.01;
 
-              {selectedMesa && selectedMesaComandas.length > 1 && (
-                <div className="mt-4 grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => openWaiterCloseModal('comanda')}
-                    className={`rounded-xl border p-2.5 text-left text-xs font-bold transition ${
-                      closeScope === 'comanda'
-                        ? 'border-brand-600 bg-brand-50 text-brand-800 dark:border-brand-500 dark:bg-brand-950/30 dark:text-brand-200'
-                        : 'border-stone-200 bg-stone-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-300'
-                    }`}
-                  >
-                    <p>Só Comanda #{formatComandaNumber(activeComanda.numero)}</p>
-                    <p className="mt-0.5 font-mono text-sm font-extrabold">
-                      {formatBRL(Math.max(0, (activeComanda.total || 0) - (activeComanda.valorPago || 0)))}
+          return (
+            <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/60 p-4">
+              <div className="my-auto w-full max-w-xl rounded-2xl bg-white p-5 shadow-2xl dark:bg-[#181B1F]">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                      {closeScope === 'mesa' && selectedMesa
+                        ? `Fechar Mesa ${selectedMesa.numero} (${selectedMesaComandas.length} comandas)`
+                        : `Fechar Comanda #${formatComandaNumber(activeComanda.numero)}${
+                            activeComanda.clienteNome ? ` — ${activeComanda.clienteNome}` : ''
+                          }`}
+                    </h3>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Receba da mesa/cliente e confirme para enviar ao Caixa conferir e dar baixa.
                     </p>
-                  </button>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => openWaiterCloseModal('mesa')}
-                    className={`rounded-xl border p-2.5 text-left text-xs font-bold transition ${
-                      closeScope === 'mesa'
-                        ? 'border-emerald-600 bg-emerald-50 text-emerald-800 dark:border-emerald-500 dark:bg-emerald-950/30 dark:text-emerald-200'
-                        : 'border-stone-200 bg-stone-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-300'
-                    }`}
+                    onClick={() => setCloseModalOpen(false)}
+                    className="rounded-lg p-1 text-slate-400 hover:bg-stone-100 dark:hover:bg-slate-800"
                   >
-                    <p>Mesa inteira ({selectedMesaComandas.length} com.)</p>
-                    <p className="mt-0.5 font-mono text-sm font-extrabold">
-                      {formatBRL(
-                        selectedMesaComandas.reduce(
-                          (acc, c) => acc + Math.max(0, (c.total || 0) - (c.valorPago || 0)),
-                          0
-                        )
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {/* Confirmação clara da Comanda & Nome do Cliente */}
+                <div className="mt-3 rounded-xl border border-brand-200 bg-brand-50/80 px-3.5 py-2.5 text-xs dark:border-brand-900/50 dark:bg-brand-950/30">
+                  {closeScope === 'comanda' ? (
+                    <p className="font-bold text-brand-900 dark:text-brand-200">
+                      Confirmar fechamento da Comanda{' '}
+                      <span className="font-mono font-extrabold">
+                        #{formatComandaNumber(activeComanda.numero)}
+                      </span>{' '}
+                      {activeComanda.clienteNome ? (
+                        <>
+                          de <span className="underline">{activeComanda.clienteNome}</span>?
+                        </>
+                      ) : (
+                        '(sem nome cadastrado)?'
                       )}
                     </p>
-                  </button>
-                </div>
-              )}
-
-              <div className="mt-4 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <label className="cp-label mb-0">Formas de Pagamento Recebidas</label>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setClosePayments([
-                        ...closePayments,
-                        { id: `gp-${Date.now()}`, formaPagamento: 'dinheiro', valor: 0, valorRecebido: 0 },
-                      ])
-                    }
-                    className="text-xs font-bold text-brand-600 hover:underline"
-                  >
-                    + Dividir / Adicionar forma
-                  </button>
-                </div>
-
-                {closePayments.map((line, idx) => (
-                  <div
-                    key={line.id}
-                    className="grid grid-cols-12 items-end gap-2 rounded-xl border border-stone-200 bg-stone-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-900/50"
-                  >
-                    <div className="col-span-5">
-                      <label className="text-[10px] font-bold uppercase text-slate-500">Forma</label>
-                      <select
-                        value={line.formaPagamento}
-                        onChange={(e) => {
-                          const next = [...closePayments];
-                          next[idx] = { ...line, formaPagamento: e.target.value as FormaPagamento };
-                          setClosePayments(next);
-                        }}
-                        className="cp-input py-1.5 text-xs"
-                      >
-                        {(Object.keys(FORMA_PAGAMENTO_LABELS) as FormaPagamento[]).map((fp) => (
-                          <option key={fp} value={fp}>
-                            {FORMA_PAGAMENTO_LABELS[fp]}
-                          </option>
-                        ))}
-                      </select>
+                  ) : (
+                    <div className="space-y-1 text-brand-900 dark:text-brand-200">
+                      <p className="font-bold">
+                        Fechando todas as comandas da Mesa {selectedMesa?.numero}:
+                      </p>
+                      <p className="text-[11px]">
+                        {selectedMesaComandas
+                          .map(
+                            (c) =>
+                              `#${formatComandaNumber(c.numero)} ${c.clienteNome || 'Cliente'} (${formatBRL(
+                                Math.max(0, (c.total || 0) - (c.valorPago || 0))
+                              )})`
+                          )
+                          .join(' · ')}
+                      </p>
                     </div>
-                    <div className={line.formaPagamento === 'dinheiro' ? 'col-span-3' : 'col-span-6'}>
-                      <label className="text-[10px] font-bold uppercase text-slate-500">Valor (R$)</label>
+                  )}
+                </div>
+
+                {selectedMesa && selectedMesaComandas.length > 1 && (
+                  <div className="mt-3 grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openWaiterCloseModal('comanda')}
+                      className={`rounded-xl border p-2.5 text-left text-xs font-bold transition ${
+                        closeScope === 'comanda'
+                          ? 'border-brand-600 bg-brand-50 text-brand-800 dark:border-brand-500 dark:bg-brand-950/30 dark:text-brand-200'
+                          : 'border-stone-200 bg-stone-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-300'
+                      }`}
+                    >
+                      <p className="truncate">
+                        Só #{formatComandaNumber(activeComanda.numero)}{' '}
+                        {activeComanda.clienteNome ? `(${activeComanda.clienteNome})` : ''}
+                      </p>
+                      <p className="mt-0.5 font-mono text-sm font-extrabold">
+                        {formatBRL(Math.max(0, (activeComanda.total || 0) - (activeComanda.valorPago || 0)))}
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openWaiterCloseModal('mesa')}
+                      className={`rounded-xl border p-2.5 text-left text-xs font-bold transition ${
+                        closeScope === 'mesa'
+                          ? 'border-emerald-600 bg-emerald-50 text-emerald-800 dark:border-emerald-500 dark:bg-emerald-950/30 dark:text-emerald-200'
+                          : 'border-stone-200 bg-stone-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-300'
+                      }`}
+                    >
+                      <p>Mesa inteira ({selectedMesaComandas.length} com.)</p>
+                      <p className="mt-0.5 font-mono text-sm font-extrabold">
+                        {formatBRL(
+                          selectedMesaComandas.reduce(
+                            (acc, c) => acc + Math.max(0, (c.total || 0) - (c.valorPago || 0)),
+                            0
+                          )
+                        )}
+                      </p>
+                    </button>
+                  </div>
+                )}
+
+                {/* Divisão por Pessoas */}
+                <div className="mt-4 rounded-xl border border-stone-200 bg-stone-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/40">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-extrabold text-slate-800 dark:text-slate-100">
+                        Dividir entre quantas pessoas?
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        Se alguém pagar um valor diferente, o sistema recalcula o restante automaticamente.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleChangeSplitCount(splitPeopleCount - 1)}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-stone-300 bg-white text-sm font-extrabold hover:bg-stone-100 dark:border-slate-700 dark:bg-slate-800"
+                      >
+                        -
+                      </button>
                       <input
                         type="number"
-                        step="0.01"
-                        min="0"
-                        value={line.valor}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          const next = [...closePayments];
-                          next[idx] = {
-                            ...line,
-                            valor: v,
-                            valorRecebido: line.formaPagamento === 'dinheiro' ? Math.max(v, line.valorRecebido) : v,
-                          };
-                          setClosePayments(next);
-                        }}
-                        className="cp-input py-1.5 font-mono text-xs"
+                        min={1}
+                        max={20}
+                        value={splitPeopleCount}
+                        onChange={(e) => handleChangeSplitCount(Number(e.target.value))}
+                        className="cp-input h-8 w-14 py-1 text-center font-mono text-sm font-extrabold"
                       />
+                      <button
+                        type="button"
+                        onClick={() => handleChangeSplitCount(splitPeopleCount + 1)}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-stone-300 bg-white text-sm font-extrabold hover:bg-stone-100 dark:border-slate-700 dark:bg-slate-800"
+                      >
+                        +
+                      </button>
                     </div>
-                    {line.formaPagamento === 'dinheiro' && (
-                      <div className="col-span-3">
-                        <label className="text-[10px] font-bold uppercase text-slate-500">Recebido</label>
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {[1, 2, 3, 4, 5, 6].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => handleChangeSplitCount(n)}
+                        className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                          splitPeopleCount === n
+                            ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                            : 'bg-white text-slate-600 hover:bg-stone-200 dark:bg-slate-800 dark:text-slate-300'
+                        }`}
+                      >
+                        {n === 1 ? 'Sem divisão (1x)' : `${n} pessoas`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Resumo de Abatimento Progressivo */}
+                <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-xl bg-stone-100 p-2 dark:bg-slate-800/70">
+                    <p className="text-[10px] font-bold uppercase text-slate-500">Total da Conta</p>
+                    <p className="font-mono text-sm font-extrabold text-slate-900 dark:text-white">
+                      {formatBRL(totalTarget)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-emerald-50 p-2 dark:bg-emerald-950/30">
+                    <p className="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300">
+                      Já Recebido
+                    </p>
+                    <p className="font-mono text-sm font-extrabold text-emerald-700 dark:text-emerald-300">
+                      {formatBRL(paidSum)}
+                    </p>
+                  </div>
+                  <div
+                    className={`rounded-xl p-2 ${
+                      faltaReceber <= 0.01
+                        ? 'bg-emerald-100 dark:bg-emerald-900/40'
+                        : 'bg-amber-50 dark:bg-amber-950/30'
+                    }`}
+                  >
+                    <p
+                      className={`text-[10px] font-bold uppercase ${
+                        faltaReceber <= 0.01
+                          ? 'text-emerald-800 dark:text-emerald-200'
+                          : 'text-amber-800 dark:text-amber-300'
+                      }`}
+                    >
+                      {faltaReceber <= 0.01 ? 'Conta Zerada!' : 'Falta Receber'}
+                    </p>
+                    <p
+                      className={`font-mono text-sm font-extrabold ${
+                        faltaReceber <= 0.01
+                          ? 'text-emerald-800 dark:text-emerald-200'
+                          : 'text-amber-800 dark:text-amber-300'
+                      }`}
+                    >
+                      {formatBRL(faltaReceber)}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Lista de Pagadores / Formas de Pagamento */}
+                <div className="mt-3 max-h-[38vh] space-y-2 overflow-y-auto pr-0.5">
+                  {closePayments.map((line, idx) => (
+                    <div
+                      key={line.id}
+                      className={`rounded-xl border p-2.5 transition ${
+                        line.pago
+                          ? 'border-emerald-400 bg-emerald-50/70 dark:border-emerald-800 dark:bg-emerald-950/25'
+                          : 'border-stone-200 bg-stone-50/70 dark:border-slate-800 dark:bg-slate-900/50'
+                      }`}
+                    >
+                      <div className="mb-2 flex items-center justify-between gap-2">
                         <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          value={line.valorRecebido}
+                          value={line.pagadorLabel}
                           onChange={(e) => {
                             const next = [...closePayments];
-                            next[idx] = { ...line, valorRecebido: Number(e.target.value) };
+                            next[idx] = { ...line, pagadorLabel: e.target.value };
                             setClosePayments(next);
                           }}
-                          className="cp-input py-1.5 font-mono text-xs"
+                          className="w-40 rounded-lg border border-transparent bg-transparent px-1.5 py-0.5 text-xs font-extrabold text-slate-900 focus:border-stone-300 focus:bg-white dark:text-white dark:focus:bg-slate-800"
                         />
-                      </div>
-                    )}
-                    <div className="col-span-1 flex justify-end">
-                      {closePayments.length > 1 && (
                         <button
                           type="button"
-                          onClick={() => setClosePayments(closePayments.filter((_, i) => i !== idx))}
-                          className="rounded-lg p-1.5 text-red-500 hover:bg-red-50"
+                          onClick={() => {
+                            const next = [...closePayments];
+                            next[idx] = { ...line, pago: !line.pago };
+                            setClosePayments(next);
+                          }}
+                          className={`inline-flex items-center gap-1 rounded-lg px-3 py-1 text-xs font-extrabold transition ${
+                            line.pago
+                              ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                              : 'border border-emerald-600 bg-white text-emerald-700 hover:bg-emerald-50 dark:bg-slate-800 dark:text-emerald-300'
+                          }`}
                         >
-                          <X className="h-3.5 w-3.5" />
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          {line.pago ? 'Pago ✓ (Desfazer)' : 'Marcar Pago'}
                         </button>
+                      </div>
+
+                      <div className="grid grid-cols-12 items-end gap-2">
+                        <div className={line.formaPagamento === 'dinheiro' ? 'col-span-5' : 'col-span-6'}>
+                          <label className="text-[10px] font-bold uppercase text-slate-500">Forma</label>
+                          <select
+                            value={line.formaPagamento}
+                            onChange={(e) => {
+                              const next = [...closePayments];
+                              next[idx] = { ...line, formaPagamento: e.target.value as FormaPagamento };
+                              setClosePayments(next);
+                            }}
+                            className="cp-input py-1.5 text-xs"
+                          >
+                            {(Object.keys(FORMA_PAGAMENTO_LABELS) as FormaPagamento[]).map((fp) => (
+                              <option key={fp} value={fp}>
+                                {FORMA_PAGAMENTO_LABELS[fp]}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className={line.formaPagamento === 'dinheiro' ? 'col-span-4' : 'col-span-6'}>
+                          <label className="text-[10px] font-bold uppercase text-slate-500">Valor (R$)</label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            disabled={line.pago}
+                            value={line.valor}
+                            onChange={(e) => handleUpdateCloseLineValue(idx, Number(e.target.value))}
+                            className="cp-input py-1.5 font-mono text-xs disabled:opacity-75"
+                          />
+                        </div>
+                        {line.formaPagamento === 'dinheiro' && (
+                          <div className="col-span-3">
+                            <label className="text-[10px] font-bold uppercase text-slate-500">Recebido</label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              value={line.valorRecebido}
+                              onChange={(e) => {
+                                const next = [...closePayments];
+                                next[idx] = { ...line, valorRecebido: Number(e.target.value) };
+                                setClosePayments(next);
+                              }}
+                              className="cp-input py-1.5 font-mono text-xs"
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      {line.formaPagamento === 'dinheiro' && line.valorRecebido > line.valor && (
+                        <p className="mt-1.5 text-[11px] font-bold text-amber-700 dark:text-amber-300">
+                          Troco a devolver: {formatBRL(line.valorRecebido - line.valor)}
+                        </p>
                       )}
                     </div>
-                    {line.formaPagamento === 'dinheiro' && line.valorRecebido > line.valor && (
-                      <div className="col-span-12 text-[11px] font-bold text-amber-700 dark:text-amber-300">
-                        Troco a devolver: {formatBRL(line.valorRecebido - line.valor)}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
 
-              <div className="mt-3">
-                <label className="cp-label">Observação para o Caixa (opcional)</label>
-                <input
-                  value={closeObs}
-                  onChange={(e) => setCloseObs(e.target.value)}
-                  placeholder="Ex: Cliente pagou em dinheiro + PIX no balcão"
-                  className="cp-input text-xs"
-                />
-              </div>
+                <div className="mt-3">
+                  <label className="cp-label">Observação para o Caixa (opcional)</label>
+                  <input
+                    value={closeObs}
+                    onChange={(e) => setCloseObs(e.target.value)}
+                    placeholder="Ex: Mariah pagou R$ 70 no PIX e o restante em dinheiro"
+                    className="cp-input text-xs"
+                  />
+                </div>
 
-              <div className="mt-5 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setCloseModalOpen(false)}
-                  className="cp-btn-secondary"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  onClick={handleWaiterCloseSubmit}
-                  disabled={closingBusy}
-                  className="cp-btn-primary bg-emerald-600 hover:bg-emerald-700"
-                >
-                  <CheckCircle2 className="h-4 w-4" />
-                  {closingBusy ? 'Enviando ao Caixa...' : 'Confirmar Fechamento'}
-                </button>
+                <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCloseModalOpen(false)}
+                    className="cp-btn-secondary"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleWaiterCloseSubmit}
+                    disabled={closingBusy || !allPaidOrSingle}
+                    className="cp-btn-primary bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="h-4 w-4" />
+                    {closingBusy
+                      ? 'Enviando ao Caixa...'
+                      : !allPaidOrSingle
+                      ? `Falta receber ${formatBRL(faltaReceber)}`
+                      : 'Enviar Fechamento ao Caixa'}
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         <QrComandaScannerModal
           open={scannerMode === 'order_gate'}

@@ -199,6 +199,7 @@ export interface Comanda {
       valor: number;
       valorRecebido: number;
       troco: number;
+      pagadorLabel?: string;
     }>;
     statusConferencia: 'pendente' | 'confirmado' | 'rejeitado';
     conferidoPor?: string;

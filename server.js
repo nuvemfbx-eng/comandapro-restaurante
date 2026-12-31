@@ -3921,12 +3921,13 @@ app.post('/api/garcom/fechar-conta', requireAuth, requirePerm('garcom_lancar_ped
     }
 
     const cleanPags = (Array.isArray(pagamentos) ? pagamentos : [])
-      .map((p) => {
+      .map((p, idx) => {
         const valor = roundMoney(p.valor);
         const forma = String(p.formaPagamento || 'pix');
         const valorRecebido = roundMoney(p.valorRecebido || valor);
         const troco = forma === 'dinheiro' ? Math.max(0, roundMoney(valorRecebido - valor)) : 0;
-        return { formaPagamento: forma, valor, valorRecebido, troco };
+        const pagadorLabel = String(p.pagadorLabel || `Pessoa ${idx + 1}`).trim().slice(0, 60);
+        return { formaPagamento: forma, valor, valorRecebido, troco, pagadorLabel };
       })
       .filter((p) => p.valor > 0);
 

@@ -165,7 +165,8 @@ export function CaixaPage() {
             formaPagamento: p.formaPagamento,
             valor: p.valor,
             valorRecebido: p.valorRecebido || p.valor,
-            pagadorLabel: selectedComanda.clienteNome || `Garçom (${fg.garcomNome.split(' ')[0]})`,
+            pagadorLabel:
+              p.pagadorLabel || selectedComanda.clienteNome || `Garçom (${fg.garcomNome.split(' ')[0]})`,
           }))
         );
       } else {
