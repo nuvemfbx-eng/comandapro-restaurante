@@ -19,22 +19,58 @@ import { ClientesPage } from './pages/ClientesPage';
 import { UsuariosPage } from './pages/UsuariosPage';
 import { ConfiguracoesPage } from './pages/ConfiguracoesPage';
 
+function getSubdomainRoute(): { openMenu: boolean; preferredTab?: NavTab } {
+  if (typeof window === 'undefined') return { openMenu: true };
+  const host = window.location.hostname.toLowerCase();
+  const sub = host.split('.')[0];
+  const params = new URLSearchParams(window.location.search);
+
+  if (params.get('cardapio-digital') === '1' || window.location.pathname === '/cardapio-digital') {
+    return { openMenu: true };
+  }
+  if (params.get('painel') === '1' || window.location.pathname === '/painel') {
+    return { openMenu: false };
+  }
+
+  switch (sub) {
+    case 'painel':
+    case 'admin':
+      return { openMenu: false };
+    case 'garcom':
+      return { openMenu: false, preferredTab: 'garcom' };
+    case 'cozinha':
+    case 'kds':
+      return { openMenu: false, preferredTab: 'kds_cozinha' };
+    case 'bar':
+      return { openMenu: false, preferredTab: 'kds_bar' };
+    case 'caixa':
+    case 'pdv':
+      return { openMenu: false, preferredTab: 'caixa' };
+    case 'acompanhar':
+    case 'mesas':
+      return { openMenu: false, preferredTab: 'mesas' };
+    default:
+      return { openMenu: true };
+  }
+}
+
 function MainApp() {
   const { firebaseUser, staffUser, authLoading, can } = useRestaurant();
 
   const [qrMode, setQrMode] = useState<{ open: boolean; mesa: string }>(() => {
     const params = new URLSearchParams(window.location.search);
-    if (params.get('painel') === '1' || window.location.pathname === '/painel') {
-      return { open: false, mesa: '' };
-    }
-    return { open: true, mesa: params.get('mesa') || '' };
+    const route = getSubdomainRoute();
+    return {
+      open: route.openMenu,
+      mesa: params.get('mesa') || '',
+    };
   });
 
   const [activeTab, setActiveTab] = useState<NavTab>('garcom');
   const [waiterMesaJump, setWaiterMesaJump] = useState<string | null>(null);
   const [initializedRoleTab, setInitializedRoleTab] = useState(false);
 
-  // Define a tela inicial ideal respeitando as permissões individuais do usuário
+  // Define a tela inicial ideal respeitando o subdomínio e as permissões individuais do usuário
   useEffect(() => {
     if (!staffUser || initializedRoleTab) return;
 
@@ -66,7 +102,8 @@ function MainApp() {
       { tab: 'configuracoes', ok: can('configuracoes_gerenciar') },
     ];
 
-    const preferred = preferredByRole[staffUser.cargo] || 'garcom';
+    const subRoute = getSubdomainRoute();
+    const preferred = subRoute.preferredTab || preferredByRole[staffUser.cargo] || 'garcom';
     const preferredAllowed = tabPerms.find((t) => t.tab === preferred && t.ok);
     const firstAllowed = tabPerms.find((t) => t.ok);
 

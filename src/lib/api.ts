@@ -9,9 +9,7 @@ export function createIdempotencyKey(prefix: string): string {
 }
 
 const CLOUD_RUN_API_ORIGIN = 'https://comandapro-restaurante-1044641365232.us-east1.run.app';
-let forceCloudRunFallback =
-  typeof window !== 'undefined' &&
-  (window.location.hostname === 'pda.app.br' || window.location.hostname === 'www.pda.app.br');
+let forceCloudRunFallback = false;
 
 export async function apiRequest<T = unknown>(
   path: string,
