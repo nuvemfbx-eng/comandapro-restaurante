@@ -400,8 +400,9 @@ export function UsuariosPage() {
                         })
                       }
                       className="cp-btn-secondary flex-1 py-1.5 text-xs"
+                      title="Editar nome, e-mail, CPF, senha, cargo e permissões"
                     >
-                      <Edit3 className="h-3.5 w-3.5" /> Editar Cargo e Permissões
+                      <Edit3 className="h-3.5 w-3.5" /> Editar Cadastro
                     </button>
                     {isAdmin && (
                       <button
@@ -491,7 +492,7 @@ export function UsuariosPage() {
           <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl dark:bg-[#181B1F]">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-extrabold">
-                {editing.id ? `Permissões de ${editing.nome}` : 'Cadastrar Novo Funcionário'}
+                {editing.id ? `Editar Cadastro: ${editing.nome}` : 'Cadastrar Novo Funcionário'}
               </h3>
               <button onClick={() => setEditing(null)} className="rounded-lg p-1">
                 <X className="h-5 w-5" />
