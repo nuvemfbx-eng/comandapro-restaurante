@@ -536,6 +536,9 @@ app.patch('/api/users/:id', requireAuth, requirePerm('usuarios_gerenciar'), asyn
 
     const cargo = req.body.cargo || prev.cargo;
     const novoAtivo = req.body.ativo !== undefined ? Boolean(req.body.ativo) : prev.ativo;
+    if (req.params.id === req.staffUser.id && novoAtivo === false) {
+      return res.status(400).json({ error: 'Você não pode desativar sua própria conta.' });
+    }
 
     const nextEmail =
       req.body.email !== undefined ? String(req.body.email || '').trim().toLowerCase() : prev.email || '';
@@ -702,6 +705,49 @@ app.post('/api/auth/change-first-password', requireAuth, async (req, res) => {
       ok: true,
       authEmail: req.staffUser.authEmail || req.staffUser.email || '',
     });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// Excluir funcionário (remove acesso no Firebase Auth e registro no Firestore)
+app.delete('/api/users/:id', requireAuth, requirePerm('usuarios_gerenciar'), async (req, res) => {
+  try {
+    const targetId = req.params.id;
+    if (targetId === req.staffUser.id) {
+      return res.status(400).json({ error: 'Você não pode excluir sua própria conta.' });
+    }
+    const ref = db.collection('usuarios').doc(targetId);
+    const snap = await ref.get();
+    if (!snap.exists) {
+      return res.status(404).json({ error: 'Funcionário não encontrado.' });
+    }
+    const target = snap.data();
+    if (target.cargo === 'ADMIN' && req.staffUser.cargo !== 'ADMIN') {
+      return res.status(403).json({ error: 'Somente um Administrador pode excluir outro Administrador.' });
+    }
+
+    const targetUid = target.uid || targetId;
+    if (targetUid) {
+      await adminAuth.deleteUser(targetUid).catch(() => {});
+    }
+    await db
+      .collection('estabelecimentos')
+      .doc(DEFAULT_ESTAB_ID)
+      .collection('meta')
+      .doc(`staff_pw_${targetId}`)
+      .delete()
+      .catch(() => {});
+    await ref.delete();
+
+    await writeAudit(
+      req.staffUser,
+      'EXCLUIR_USUARIO',
+      'usuarios',
+      targetId,
+      `Excluiu o funcionário ${target.nome} (${target.cargo})`
+    );
+    return res.json({ ok: true });
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }

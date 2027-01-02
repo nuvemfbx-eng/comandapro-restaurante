@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { UserPlus, Shield, History, Edit3, X, Sparkles, Eye, EyeOff, KeyRound, Copy, Check } from 'lucide-react';
+import { UserPlus, Shield, History, Edit3, X, Sparkles, Eye, EyeOff, KeyRound, Copy, Check, UserX, UserCheck, Trash2 } from 'lucide-react';
 import { useRestaurant } from '../context/RestaurantContext';
 import { apiRequest } from '../lib/api';
 import { cleanCpf, formatCpf, isValidCpf } from '../lib/cpf';
@@ -140,6 +140,47 @@ export function UsuariosPage() {
   const [revealedPasswords, setRevealedPasswords] = useState<Record<string, string | null>>({});
   const [loadingPwId, setLoadingPwId] = useState<string | null>(null);
   const [copiedPwId, setCopiedPwId] = useState<string | null>(null);
+  const [actionBusyId, setActionBusyId] = useState<string | null>(null);
+
+  const toggleActiveUser = async (u: Usuario) => {
+    if (u.id === staffUser?.id) return;
+    const actionLabel = u.ativo ? 'desativar' : 'reativar';
+    if (u.ativo && !window.confirm(`Deseja desativar o acesso de "${u.nome}"? Ele não poderá mais entrar até ser reativado.`)) {
+      return;
+    }
+    setActionBusyId(u.id);
+    try {
+      await apiRequest(`/api/users/${u.id}`, {
+        method: 'PATCH',
+        body: { ativo: !u.ativo },
+      });
+      notify('success', u.ativo ? 'Funcionário desativado' : 'Funcionário reativado');
+    } catch (err) {
+      notify('error', `Erro ao ${actionLabel}`, err instanceof Error ? err.message : String(err));
+    } finally {
+      setActionBusyId(null);
+    }
+  };
+
+  const deleteUser = async (u: Usuario) => {
+    if (u.id === staffUser?.id) return;
+    if (
+      !window.confirm(
+        `Excluir permanentemente o funcionário "${u.nome}"? Esta ação remove o cadastro e o acesso dele do sistema.`
+      )
+    ) {
+      return;
+    }
+    setActionBusyId(u.id);
+    try {
+      await apiRequest(`/api/users/${u.id}`, { method: 'DELETE' });
+      notify('success', 'Funcionário excluído');
+    } catch (err) {
+      notify('error', 'Erro ao excluir', err instanceof Error ? err.message : String(err));
+    } finally {
+      setActionBusyId(null);
+    }
+  };
 
   const toggleViewPassword = async (userId: string) => {
     if (!isAdmin) return;
@@ -349,33 +390,64 @@ export function UsuariosPage() {
                   )}
                 </div>
 
-                <div className="mt-4 flex gap-2">
-                  <button
-                    onClick={() =>
-                      setEditing({
-                        ...JSON.parse(JSON.stringify(u)),
-                        cpf: u.cpf ? formatCpf(u.cpf) : '',
-                      })
-                    }
-                    className="cp-btn-secondary flex-1 py-1.5 text-xs"
-                  >
-                    <Edit3 className="h-3.5 w-3.5" /> Editar Cargo e Permissões
-                  </button>
-                  {isAdmin && (
+                <div className="mt-4 space-y-2">
+                  <div className="flex gap-2">
                     <button
-                      type="button"
-                      disabled={loadingPwId === u.id}
-                      onClick={() => toggleViewPassword(u.id)}
-                      className="cp-btn-secondary shrink-0 px-3 py-1.5 text-xs"
-                      title="Visualizar senha de acesso"
+                      onClick={() =>
+                        setEditing({
+                          ...JSON.parse(JSON.stringify(u)),
+                          cpf: u.cpf ? formatCpf(u.cpf) : '',
+                        })
+                      }
+                      className="cp-btn-secondary flex-1 py-1.5 text-xs"
                     >
-                      {u.id in revealedPasswords ? (
-                        <EyeOff className="h-3.5 w-3.5" />
-                      ) : (
-                        <Eye className="h-3.5 w-3.5" />
-                      )}
-                      {loadingPwId === u.id ? '...' : u.id in revealedPasswords ? 'Ocultar' : 'Senha'}
+                      <Edit3 className="h-3.5 w-3.5" /> Editar Cargo e Permissões
                     </button>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        disabled={loadingPwId === u.id}
+                        onClick={() => toggleViewPassword(u.id)}
+                        className="cp-btn-secondary shrink-0 px-3 py-1.5 text-xs"
+                        title="Visualizar senha de acesso"
+                      >
+                        {u.id in revealedPasswords ? (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" />
+                        )}
+                        {loadingPwId === u.id ? '...' : u.id in revealedPasswords ? 'Ocultar' : 'Senha'}
+                      </button>
+                    )}
+                  </div>
+
+                  {u.id !== staffUser?.id && (
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={actionBusyId === u.id}
+                        onClick={() => toggleActiveUser(u)}
+                        className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                          u.ativo
+                            ? 'border-amber-200 bg-amber-50/70 text-amber-800 hover:bg-amber-100 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300'
+                            : 'border-emerald-200 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300'
+                        }`}
+                      >
+                        {u.ativo ? <UserX className="h-3.5 w-3.5" /> : <UserCheck className="h-3.5 w-3.5" />}
+                        {u.ativo ? 'Desativar' : 'Reativar'}
+                      </button>
+                      {(u.cargo !== 'ADMIN' || isAdmin) && (
+                        <button
+                          type="button"
+                          disabled={actionBusyId === u.id}
+                          onClick={() => deleteUser(u)}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-red-50/70 px-3 py-1.5 text-xs font-bold text-red-700 transition hover:bg-red-100 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300"
+                          title="Excluir funcionário permanentemente"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> Excluir
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>
