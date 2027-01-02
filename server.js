@@ -500,11 +500,20 @@ app.post('/api/users', requireAuth, requirePerm('usuarios_gerenciar'), async (re
       fotoUrl: String(fotoUrl || '').trim(),
       cargo,
       ativo: Boolean(ativo),
+      primeiroAcesso: true,
       permissoes: sanitizePermissions(cargo, permissoes),
       ultimoAcesso: null,
       estabelecimentoId: DEFAULT_ESTAB_ID,
     };
     await docRef.set(payload);
+    if (senha !== undefined && String(senha).trim().length > 0) {
+      await db
+        .collection('estabelecimentos')
+        .doc(DEFAULT_ESTAB_ID)
+        .collection('meta')
+        .doc(`staff_pw_${docRef.id}`)
+        .set({ password: String(senha), atualizadoEm: nowIso() });
+    }
     await writeAudit(
       req.staffUser,
       'CRIAR_USUARIO',
@@ -600,6 +609,15 @@ app.patch('/api/users/:id', requireAuth, requirePerm('usuarios_gerenciar'), asyn
           return res.status(400).json({ error: `Erro ao atualizar acesso: ${authErr.message}` });
         }
       }
+      await db
+        .collection('estabelecimentos')
+        .doc(DEFAULT_ESTAB_ID)
+        .collection('meta')
+        .doc(`staff_pw_${ref.id}`)
+        .set({ password: String(req.body.novaSenha), atualizadoEm: nowIso() });
+      if (req.body.exigirTrocaSenha !== undefined) {
+        updates.primeiroAcesso = Boolean(req.body.exigirTrocaSenha);
+      }
     } else if (prev.uid) {
       await adminAuth.updateUser(prev.uid, authPatch).catch(() => {});
     }
@@ -607,6 +625,83 @@ app.patch('/api/users/:id', requireAuth, requirePerm('usuarios_gerenciar'), asyn
     await ref.update(updates);
     await writeAudit(req.staffUser, 'ATUALIZAR_USUARIO', 'usuarios', ref.id, `Atualizou ${updates.nome} (cargo: ${updates.cargo}, ativo: ${updates.ativo})`);
     return res.json({ id: ref.id, ...prev, ...updates });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// Somente o Administrador pode visualizar a senha atual de um funcionário
+app.get('/api/users/:id/password', requireAuth, async (req, res) => {
+  try {
+    if (req.staffUser.cargo !== 'ADMIN') {
+      return res.status(403).json({ error: 'Somente o Administrador pode visualizar senhas de funcionários.' });
+    }
+    const userSnap = await db.collection('usuarios').doc(req.params.id).get();
+    if (!userSnap.exists) {
+      return res.status(404).json({ error: 'Funcionário não encontrado.' });
+    }
+    const pwSnap = await db
+      .collection('estabelecimentos')
+      .doc(DEFAULT_ESTAB_ID)
+      .collection('meta')
+      .doc(`staff_pw_${req.params.id}`)
+      .get();
+    if (!pwSnap.exists || !pwSnap.data()?.password) {
+      return res.json({ hasPassword: false, password: null });
+    }
+    await writeAudit(
+      req.staffUser,
+      'VISUALIZAR_SENHA_USUARIO',
+      'usuarios',
+      req.params.id,
+      `Visualizou a senha de acesso de ${userSnap.data().nome}`
+    );
+    return res.json({
+      hasPassword: true,
+      password: pwSnap.data().password,
+      atualizadoEm: pwSnap.data().atualizadoEm || null,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// Permite ao próprio funcionário alterar a senha no primeiro acesso
+app.post('/api/auth/change-first-password', requireAuth, async (req, res) => {
+  try {
+    const { novaSenha = '', manterAtual = false } = req.body || {};
+    const userId = req.staffUser.id;
+    const targetUid = req.staffUser.uid || req.staffUser.id;
+
+    if (!manterAtual) {
+      const cleanPass = String(novaSenha || '');
+      if (cleanPass.length < 6) {
+        return res.status(400).json({ error: 'A nova senha deve ter pelo menos 6 caracteres.' });
+      }
+      await adminAuth.updateUser(targetUid, { password: cleanPass });
+      await db
+        .collection('estabelecimentos')
+        .doc(DEFAULT_ESTAB_ID)
+        .collection('meta')
+        .doc(`staff_pw_${userId}`)
+        .set({ password: cleanPass, atualizadoEm: nowIso() });
+    }
+
+    await db.collection('usuarios').doc(userId).update({ primeiroAcesso: false });
+    await writeAudit(
+      req.staffUser,
+      'ALTERAR_SENHA_PRIMEIRO_ACESSO',
+      'usuarios',
+      userId,
+      manterAtual
+        ? `${req.staffUser.nome} optou por manter a senha inicial no primeiro acesso`
+        : `${req.staffUser.nome} definiu uma nova senha no primeiro acesso`
+    );
+
+    return res.json({
+      ok: true,
+      authEmail: req.staffUser.authEmail || req.staffUser.email || '',
+    });
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }

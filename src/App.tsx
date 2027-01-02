@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { RestaurantProvider, useRestaurant } from './context/RestaurantContext';
 import { WelcomeAuthScreen } from './components/WelcomeAuthScreen';
+import { FirstAccessPasswordScreen } from './components/FirstAccessPasswordScreen';
 import { AppShell, NavTab } from './components/AppShell';
 import { ToastStack } from './components/ToastStack';
 import { GarcomPage } from './pages/GarcomPage';
@@ -152,6 +153,15 @@ function MainApp() {
             window.history.replaceState({}, '', '/');
           }}
         />
+        <ToastStack />
+      </>
+    );
+  }
+
+  if (staffUser.primeiroAcesso) {
+    return (
+      <>
+        <FirstAccessPasswordScreen />
         <ToastStack />
       </>
     );

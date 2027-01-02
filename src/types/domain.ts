@@ -102,6 +102,7 @@ export interface Usuario {
   fotoUrl?: string;
   cargo: Cargo;
   ativo: boolean;
+  primeiroAcesso?: boolean;
   permissoes: PermissoesMap;
   ultimoAcesso?: string;
   estabelecimentoId: string;

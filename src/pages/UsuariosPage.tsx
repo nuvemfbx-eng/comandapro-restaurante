@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { UserPlus, Shield, History, Edit3, X, Sparkles, Eye } from 'lucide-react';
+import { UserPlus, Shield, History, Edit3, X, Sparkles, Eye, EyeOff, KeyRound, Copy, Check } from 'lucide-react';
 import { useRestaurant } from '../context/RestaurantContext';
 import { apiRequest } from '../lib/api';
 import { cleanCpf, formatCpf, isValidCpf } from '../lib/cpf';
@@ -132,10 +132,38 @@ function getAllowedScreenLabels(cargo?: Cargo, perms?: Partial<PermissoesMap>): 
 }
 
 export function UsuariosPage() {
-  const { usuarios, logsAuditoria, notify } = useRestaurant();
+  const { usuarios, logsAuditoria, staffUser, notify } = useRestaurant();
+  const isAdmin = staffUser?.cargo === 'ADMIN';
   const [tab, setTab] = useState<'equipe' | 'auditoria'>('equipe');
   const [editing, setEditing] = useState<(Partial<Usuario> & { senha?: string; novaSenha?: string }) | null>(null);
   const [busy, setBusy] = useState(false);
+  const [revealedPasswords, setRevealedPasswords] = useState<Record<string, string | null>>({});
+  const [loadingPwId, setLoadingPwId] = useState<string | null>(null);
+  const [copiedPwId, setCopiedPwId] = useState<string | null>(null);
+
+  const toggleViewPassword = async (userId: string) => {
+    if (!isAdmin) return;
+    if (userId in revealedPasswords) {
+      setRevealedPasswords((prev) => {
+        const next = { ...prev };
+        delete next[userId];
+        return next;
+      });
+      return;
+    }
+    setLoadingPwId(userId);
+    try {
+      const res = await apiRequest<{ hasPassword: boolean; password: string | null }>(`/api/users/${userId}/password`);
+      setRevealedPasswords((prev) => ({
+        ...prev,
+        [userId]: res.hasPassword ? res.password : null,
+      }));
+    } catch (err) {
+      notify('error', 'Erro ao consultar senha', err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoadingPwId(null);
+    }
+  };
 
   const openNew = () => {
     setEditing({
@@ -270,6 +298,11 @@ export function UsuariosPage() {
                       Permissões ativas: <strong>{u.cargo === 'ADMIN' ? ALL_PERM_KEYS.length : activePermsCount} / {ALL_PERM_KEYS.length}</strong>
                     </p>
                     <p>Último acesso: {formatDateTimeBR(u.ultimoAcesso)}</p>
+                    {u.primeiroAcesso && (
+                      <p className="mt-1 inline-flex items-center gap-1 rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                        <KeyRound className="h-3 w-3" /> 1º acesso pendente (troca de senha)
+                      </p>
+                    )}
                   </div>
 
                   <div className="mt-2.5 flex flex-wrap gap-1">
@@ -287,19 +320,64 @@ export function UsuariosPage() {
                       </span>
                     )}
                   </div>
+
+                  {isAdmin && u.id in revealedPasswords && (
+                    <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800/70">
+                      <div className="min-w-0">
+                        <span className="block text-[10px] font-bold uppercase text-slate-400">
+                          Senha atual
+                        </span>
+                        <span className="block truncate font-mono font-bold text-slate-900 dark:text-white">
+                          {revealedPasswords[u.id] || 'Não registrada (redefina ao editar)'}
+                        </span>
+                      </div>
+                      {revealedPasswords[u.id] && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(revealedPasswords[u.id] || '');
+                            setCopiedPwId(u.id);
+                            setTimeout(() => setCopiedPwId(null), 1800);
+                          }}
+                          className="shrink-0 rounded-lg border border-stone-200 bg-white p-1.5 text-slate-600 hover:bg-stone-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                          title="Copiar senha"
+                        >
+                          {copiedPwId === u.id ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                <button
-                  onClick={() =>
-                    setEditing({
-                      ...JSON.parse(JSON.stringify(u)),
-                      cpf: u.cpf ? formatCpf(u.cpf) : '',
-                    })
-                  }
-                  className="cp-btn-secondary mt-4 w-full py-1.5 text-xs"
-                >
-                  <Edit3 className="h-3.5 w-3.5" /> Editar Cargo e Permissões
-                </button>
+                <div className="mt-4 flex gap-2">
+                  <button
+                    onClick={() =>
+                      setEditing({
+                        ...JSON.parse(JSON.stringify(u)),
+                        cpf: u.cpf ? formatCpf(u.cpf) : '',
+                      })
+                    }
+                    className="cp-btn-secondary flex-1 py-1.5 text-xs"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" /> Editar Cargo e Permissões
+                  </button>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      disabled={loadingPwId === u.id}
+                      onClick={() => toggleViewPassword(u.id)}
+                      className="cp-btn-secondary shrink-0 px-3 py-1.5 text-xs"
+                      title="Visualizar senha de acesso"
+                    >
+                      {u.id in revealedPasswords ? (
+                        <EyeOff className="h-3.5 w-3.5" />
+                      ) : (
+                        <Eye className="h-3.5 w-3.5" />
+                      )}
+                      {loadingPwId === u.id ? '...' : u.id in revealedPasswords ? 'Ocultar' : 'Senha'}
+                    </button>
+                  )}
+                </div>
               </div>
             );
           })}
