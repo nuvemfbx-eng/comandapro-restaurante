@@ -55,7 +55,7 @@ function getSubdomainRoute(): { openMenu: boolean; preferredTab?: NavTab } {
 }
 
 function MainApp() {
-  const { firebaseUser, staffUser, authLoading, can } = useRestaurant();
+  const { firebaseUser, staffUser, estabelecimento, authLoading, can } = useRestaurant();
 
   const [qrMode, setQrMode] = useState<{ open: boolean; mesa: string }>(() => {
     const params = new URLSearchParams(window.location.search);
@@ -83,12 +83,15 @@ function MainApp() {
       ADMIN: 'garcom',
     };
 
+    const kdsCozinhaOn = estabelecimento?.kdsCozinhaAtivo !== false;
+    const kdsBarOn = estabelecimento?.kdsBarAtivo !== false;
+
     const tabPerms: Array<{ tab: NavTab; ok: boolean }> = [
       { tab: 'garcom', ok: can('garcom_lancar_pedido') },
       { tab: 'mesas', ok: can('mesas_ver_todas') },
       { tab: 'caixa', ok: can('caixa_operar') },
-      { tab: 'kds_cozinha', ok: can('kds_cozinha') },
-      { tab: 'kds_bar', ok: can('kds_bar') },
+      { tab: 'kds_cozinha', ok: kdsCozinhaOn && can('kds_cozinha') },
+      { tab: 'kds_bar', ok: kdsBarOn && can('kds_bar') },
       { tab: 'delivery', ok: can('delivery_gerenciar') },
       { tab: 'qrcode', ok: can('cardapio_gerenciar') },
       { tab: 'cardapio', ok: can('cardapio_gerenciar') },

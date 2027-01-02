@@ -216,7 +216,11 @@ export function AppShell({ activeTab, onSelectTab, children }: AppShellProps) {
     { id: 'configuracoes', label: 'Configurações', shortLabel: 'Config.', icon: Settings, group: 'expansao', perm: 'configuracoes_gerenciar' },
   ];
 
-  const allowedNav = allNavItems.filter((item) => !item.perm || can(item.perm));
+  const allowedNav = allNavItems.filter((item) => {
+    if (item.id === 'kds_cozinha' && estabelecimento?.kdsCozinhaAtivo === false) return false;
+    if (item.id === 'kds_bar' && estabelecimento?.kdsBarAtivo === false) return false;
+    return !item.perm || can(item.perm);
+  });
   const groups: Array<{ id: NavItem['group']; label: string }> = [
     { id: 'operacao', label: 'Operação' },
     { id: 'producao', label: 'Produção & Impressão' },

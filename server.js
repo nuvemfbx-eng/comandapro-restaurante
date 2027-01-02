@@ -637,6 +637,15 @@ app.patch('/api/estabelecimento', requireAuth, requirePerm('configuracoes_gerenc
     for (const key of allowed) {
       if (req.body[key] !== undefined) updates[key] = req.body[key];
     }
+    if (req.body.kdsCozinhaAtivo !== undefined || req.body.kdsBarAtivo !== undefined) {
+      if (req.staffUser.cargo !== 'ADMIN') {
+        return res.status(403).json({
+          error: 'Somente o Administrador pode ativar ou desativar os monitores KDS de Bar e Cozinha.',
+        });
+      }
+      if (req.body.kdsCozinhaAtivo !== undefined) updates.kdsCozinhaAtivo = Boolean(req.body.kdsCozinhaAtivo);
+      if (req.body.kdsBarAtivo !== undefined) updates.kdsBarAtivo = Boolean(req.body.kdsBarAtivo);
+    }
     if (req.body.logoUrl !== undefined) {
       updates.logoUrl = validateImageSource(req.body.logoUrl, 'Logotipo do restaurante');
     }

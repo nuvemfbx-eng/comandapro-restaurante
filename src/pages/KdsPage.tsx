@@ -59,6 +59,23 @@ export function KdsPage({ mode }: KdsPageProps) {
     });
   }, [itensPedido, mode, selectedSetorId, tick]);
 
+  const kdsDisabled =
+    (mode === 'cozinha' && estabelecimento?.kdsCozinhaAtivo === false) ||
+    (mode === 'bar' && estabelecimento?.kdsBarAtivo === false);
+
+  if (kdsDisabled) {
+    return (
+      <div className="cp-card mx-auto max-w-xl p-6 text-center">
+        <h2 className="text-lg font-bold text-stone-900 dark:text-white">
+          Monitor {mode === 'bar' ? 'KDS Bar' : 'KDS Cozinha'} desativado
+        </h2>
+        <p className="mt-2 text-sm text-stone-600 dark:text-slate-400">
+          O administrador desativou este monitor KDS nas Configurações. Os pedidos continuam sendo enviados normalmente para a fila de impressão (Impressoras &amp; Fila).
+        </p>
+      </div>
+    );
+  }
+
   const updateStatus = async (item: ItemPedido, statusPreparo: StatusPreparo) => {
     setBusyId(item.id);
     try {

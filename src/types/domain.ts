@@ -85,6 +85,8 @@ export interface Estabelecimento {
   alertaAtrasoPadraoMin: number;
   estornarEstoqueAoCancelarPreparando: boolean;
   limiteDescontoGerentePercentual: number;
+  kdsCozinhaAtivo?: boolean;
+  kdsBarAtivo?: boolean;
   printAgentToken?: string;
   ownerId: string;
 }

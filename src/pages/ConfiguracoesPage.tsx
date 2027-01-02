@@ -4,7 +4,8 @@ import { useRestaurant } from '../context/RestaurantContext';
 import { apiRequest } from '../lib/api';
 
 export function ConfiguracoesPage() {
-  const { estabelecimento, setores, notify } = useRestaurant();
+  const { estabelecimento, setores, staffUser, notify } = useRestaurant();
+  const isAdmin = staffUser?.cargo === 'ADMIN';
   const [form, setForm] = useState({
     nome: '',
     cnpj: '',
@@ -17,6 +18,8 @@ export function ConfiguracoesPage() {
     limiteDescontoGerentePercentual: 15,
     estornarEstoqueAoCancelarPreparando: false,
     permitirPedidoClienteQr: false,
+    kdsCozinhaAtivo: true,
+    kdsBarAtivo: true,
   });
   const [novoSetor, setNovoSetor] = useState('');
   const [busy, setBusy] = useState(false);
@@ -42,6 +45,8 @@ export function ConfiguracoesPage() {
         limiteDescontoGerentePercentual: estabelecimento.limiteDescontoGerentePercentual ?? 15,
         estornarEstoqueAoCancelarPreparando: Boolean(estabelecimento.estornarEstoqueAoCancelarPreparando),
         permitirPedidoClienteQr: Boolean(estabelecimento.permitirPedidoClienteQr),
+        kdsCozinhaAtivo: estabelecimento.kdsCozinhaAtivo !== false,
+        kdsBarAtivo: estabelecimento.kdsBarAtivo !== false,
       });
     }
   }, [estabelecimento]);
@@ -59,7 +64,12 @@ export function ConfiguracoesPage() {
   const save = async (extra: Record<string, unknown> = {}) => {
     setBusy(true);
     try {
-      await apiRequest('/api/estabelecimento', { method: 'PATCH', body: { ...form, ...extra } });
+      const payload: Record<string, unknown> = { ...form, ...extra };
+      if (!isAdmin) {
+        delete payload.kdsCozinhaAtivo;
+        delete payload.kdsBarAtivo;
+      }
+      await apiRequest('/api/estabelecimento', { method: 'PATCH', body: payload });
       notify('success', 'Configurações salvas');
     } catch (err) {
       notify('error', 'Erro ao salvar', err instanceof Error ? err.message : String(err));
@@ -184,6 +194,31 @@ export function ConfiguracoesPage() {
             />
             <span>Habilitar pedido direto pelo cliente via Cardápio QR Code (independente do App do Garçom)</span>
           </label>
+          <div className="mt-3 border-t border-stone-200 pt-3 dark:border-slate-800">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-stone-500 dark:text-slate-400">
+              Monitores KDS (Cozinha e Bar) {!isAdmin && '· somente Administrador'}
+            </p>
+            <div className="space-y-2">
+              <label className={`flex items-center gap-2.5 ${!isAdmin ? 'opacity-60' : ''}`}>
+                <input
+                  type="checkbox"
+                  disabled={!isAdmin}
+                  checked={form.kdsCozinhaAtivo}
+                  onChange={(e) => setForm({ ...form, kdsCozinhaAtivo: e.target.checked })}
+                />
+                <span>Ativar Monitor KDS Cozinha (desmarque se a cozinha operar apenas com tickets impressos)</span>
+              </label>
+              <label className={`flex items-center gap-2.5 ${!isAdmin ? 'opacity-60' : ''}`}>
+                <input
+                  type="checkbox"
+                  disabled={!isAdmin}
+                  checked={form.kdsBarAtivo}
+                  onChange={(e) => setForm({ ...form, kdsBarAtivo: e.target.checked })}
+                />
+                <span>Ativar Monitor KDS Bar (desmarque se o bar operar apenas com tickets impressos)</span>
+              </label>
+            </div>
+          </div>
         </div>
 
         <div className="mt-6 flex flex-wrap justify-between gap-3">
