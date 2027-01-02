@@ -2477,7 +2477,7 @@ export function GarcomPage({ initialMesaId, onClearInitialMesa }: GarcomPageProp
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
+        <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8">
           {visibleMesas.map((mesa) => {
             const mesaComs = comandasByMesaMap.get(mesa.id) || [];
             const totalMesa = mesaComs.reduce((acc, c) => acc + (c.total || 0), 0);
@@ -2514,49 +2514,40 @@ export function GarcomPage({ initialMesaId, onClearInitialMesa }: GarcomPageProp
                     setBatchIdempotencyKey(createIdempotencyKey('garcom'));
                   }
                 }}
-                className={`flex flex-col justify-between rounded-2xl border-2 p-4 text-left transition active:scale-[0.97] ${
+                className={`flex min-h-[98px] flex-col justify-between rounded-xl border-2 p-2.5 text-left transition active:scale-[0.97] ${
                   statusStyle[mesa.status] || statusStyle.disponivel
                 }`}
               >
-                <div className="flex items-start justify-between">
-                  <div>
-                    <span className="text-xl font-extrabold text-slate-900 dark:text-white">
+                <div className="w-full">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-lg font-extrabold leading-none text-slate-900 dark:text-white">
                       {mesa.numero}
                     </span>
-                    <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                      {ambientesMap.get(mesa.ambienteId) || 'Salão'}
-                    </p>
+                    <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${dotStyle[mesa.status]}`} />
                   </div>
-                  <span className={`mt-1 h-3 w-3 rounded-full ${dotStyle[mesa.status]}`} />
+                  <p className="mt-1 truncate text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                    {ambientesMap.get(mesa.ambienteId) || 'Salão'}
+                  </p>
                 </div>
 
                 {firstCom ? (
-                  <div className="mt-3.5 space-y-1">
-                    <p className="font-mono text-base font-extrabold text-slate-900 dark:text-white">
+                  <div className="mt-2 w-full border-t border-black/5 pt-1.5 dark:border-white/10">
+                    <p className="truncate font-mono text-xs font-extrabold text-slate-900 dark:text-white">
                       {formatBRL(totalMesa)}
                     </p>
-                    <p className="truncate font-mono text-[11px] font-extrabold text-brand-700 dark:text-brand-300">
-                      {mesaComs.map((c) => `#${formatComandaNumber(c.numero)}`).join(', ')}
-                    </p>
-                    <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
-                      <span className="inline-flex items-center gap-1">
-                        <Users className="h-3 w-3" /> {Math.max(mesa.pessoas || 0, mesaComs.length)}
-                      </span>
-                      <span className="inline-flex items-center gap-1">
-                        <Clock className="h-3 w-3" /> {formatDuration(mesa.abertaEm || firstCom.abertaEm)}
-                      </span>
-                    </div>
-                    <p className="truncate text-[11px] font-semibold text-slate-500">
+                    <p className="truncate text-[10px] font-semibold text-slate-600 dark:text-slate-300">
                       {mesaComs.length === 1
-                        ? firstCom.clienteNome || firstCom.garcomNome
-                        : `${mesaComs.length} comandas ativas`}
+                        ? `#${formatComandaNumber(firstCom.numero)}`
+                        : `${mesaComs.length} com.`}
+                      {' · '}
+                      {formatDuration(mesa.abertaEm || firstCom.abertaEm)}
                     </p>
                   </div>
                 ) : (
-                  <div className="mt-5 flex items-center justify-between text-xs font-bold text-emerald-700 dark:text-emerald-300">
-                    <span>Disponível</span>
-                    <span className="inline-flex items-center gap-1 text-[11px] font-normal text-slate-500">
-                      <Utensils className="h-3 w-3" /> {mesa.capacidade} lug.
+                  <div className="mt-2 flex w-full items-center justify-between text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                    <span>Livre</span>
+                    <span className="font-normal text-slate-500 dark:text-slate-400">
+                      {mesa.capacidade}p
                     </span>
                   </div>
                 )}

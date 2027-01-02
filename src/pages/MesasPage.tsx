@@ -237,17 +237,23 @@ export function MesasPage({ onOpenWaiterTable, onGoToCashier }: MesasPageProps) 
         ))}
       </div>
 
-      {/* Interactive Floor Plan Grid */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      {/* Interactive Floor Plan Grid (Compacto) */}
+      <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-8">
         {filteredMesas.map((mesa) => {
           const meta = STATUS_META[mesa.status] || STATUS_META.disponivel;
           const mesaComs = comandasByMesaMap.get(mesa.id) || [];
           const firstCom = mesaComs[0] || null;
           const totalMesa = mesaComs.reduce((acc, c) => acc + (c.total || 0), 0);
-          const comIdsSet = new Set(mesaComs.map((c) => c.id));
-          const numPedidos = comIdsSet.size
-            ? pedidos.filter((p) => comIdsSet.has(p.comandaId)).length
-            : 0;
+          const dotColor =
+            mesa.status === 'ocupada'
+              ? 'bg-red-500'
+              : mesa.status === 'pedido_andamento'
+                ? 'bg-blue-500'
+                : mesa.status === 'aguardando_pagamento'
+                  ? 'bg-amber-500'
+                  : mesa.status === 'indisponivel'
+                    ? 'bg-slate-400'
+                    : 'bg-emerald-500';
 
           return (
             <button
@@ -267,58 +273,39 @@ export function MesasPage({ onOpenWaiterTable, onGoToCashier }: MesasPageProps) 
                 setSplitItemIds([]);
                 setSplitTargetComandaNum('');
               }}
-              className={`flex flex-col justify-between rounded-2xl border-2 p-4 text-left shadow-xs transition hover:shadow-elevated ${meta.card}`}
+              className={`flex min-h-[104px] flex-col justify-between rounded-xl border-2 p-2.5 text-left shadow-xs transition active:scale-[0.97] hover:shadow-elevated ${meta.card}`}
             >
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <span className="text-2xl font-extrabold text-slate-900 dark:text-white">
-                    {mesa.nome || `Mesa ${mesa.numero}`}
+              <div className="w-full">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-lg font-extrabold leading-none text-slate-900 dark:text-white">
+                    {mesa.numero || mesa.nome}
                   </span>
-                  <p className="text-xs font-medium text-slate-500">
-                    {ambientesMap.get(mesa.ambienteId) || 'Salão'} · {mesa.capacidade} lugares
-                  </p>
+                  <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${dotColor}`} title={meta.label} />
                 </div>
-                <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${meta.badge}`}>
-                  {meta.label}
-                </span>
+                <p className="mt-1 truncate text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                  {ambientesMap.get(mesa.ambienteId) || 'Salão'}
+                </p>
               </div>
 
               {firstCom ? (
-                <div className="mt-4 space-y-2 border-t border-black/5 pt-3 dark:border-white/10">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate font-mono text-xs font-extrabold text-brand-700 dark:text-brand-300">
-                      {mesaComs.length === 1
-                        ? `Comanda #${formatComandaNumber(firstCom.numero)}`
-                        : `${mesaComs.length} Comandas: ${mesaComs
-                            .map((c) => `#${formatComandaNumber(c.numero)}`)
-                            .join(', ')}`}
-                    </span>
-                    <span className="shrink-0 font-mono text-base font-extrabold text-slate-900 dark:text-white">
-                      {formatBRL(totalMesa)}
-                    </span>
-                  </div>
-                  <p className="truncate text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    {mesaComs
-                      .map((c) => c.clienteNome || `#${formatComandaNumber(c.numero)}`)
-                      .join(' · ')}
+                <div className="mt-2 w-full border-t border-black/5 pt-1.5 dark:border-white/10">
+                  <p className="truncate font-mono text-xs font-extrabold text-slate-900 dark:text-white">
+                    {formatBRL(totalMesa)}
                   </p>
-                  <div className="grid grid-cols-2 gap-1 text-[11px] text-slate-600 dark:text-slate-400">
-                    <span className="inline-flex items-center gap-1">
-                      <Users className="h-3.5 w-3.5" /> {Math.max(mesa.pessoas || 0, mesaComs.length)} pessoas
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <Clock className="h-3.5 w-3.5" /> {formatDuration(mesa.abertaEm || firstCom.abertaEm)}
-                    </span>
-                    <span className="truncate">Garçom: {mesa.garcomNome || firstCom.garcomNome}</span>
-                    <span>
-                      {numPedidos} pedido(s) · {formatTimeBR(mesa.abertaEm || firstCom.abertaEm)}
-                    </span>
-                  </div>
+                  <p className="truncate text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                    {mesaComs.length === 1
+                      ? `#${formatComandaNumber(firstCom.numero)}`
+                      : `${mesaComs.length} com.`}
+                    {' · '}
+                    {formatDuration(mesa.abertaEm || firstCom.abertaEm)}
+                  </p>
                 </div>
               ) : (
-                <div className="mt-5 flex items-center justify-between text-xs text-slate-500">
-                  <span>{mesa.status === 'indisponivel' ? 'Mesa bloqueada' : 'Clique para abrir com Comanda Individual'}</span>
-                  <span className="font-mono font-bold">#{mesa.numero}</span>
+                <div className="mt-2 flex w-full items-center justify-between text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                  <span className={mesa.status === 'indisponivel' ? 'text-slate-500' : 'text-emerald-700 dark:text-emerald-300'}>
+                    {mesa.status === 'indisponivel' ? 'Bloq.' : 'Livre'}
+                  </span>
+                  <span>{mesa.capacidade}p</span>
                 </div>
               )}
             </button>
